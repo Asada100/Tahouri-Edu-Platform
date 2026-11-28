@@ -9,19 +9,19 @@ window.ScoreManager={score:0,correct:0,wrong:0,reset(){this.score=0;this.correct
 window.App={resolveActivityById:id=>id==="resume-proof-activity"?window.__activity:(id==="dictation-resume-proof"?window.__dictationActivity:(id==="quiz-resume-proof"?window.__quizActivity:null))};
 window.EngineManager={getEngine:name=>name==="WordPuzzleEngine"?window.WordPuzzleEngine:(name==="DictationEngine"?window.DictationEngine:(name==="QuizEngine"?window.QuizEngine:null))};
 </script>
-<script src="../../engine/core/saveManager.js"></script>
-<script src="../../engine/wordPuzzle/wordRepository.js"></script>
-<script src="../../engine/wordPuzzle/difficultyEngine.js"></script>
-<script src="../../engine/wordPuzzle/pathEngine.js"></script>
-<script src="../../engine/wordPuzzle/scoreEngine.js"></script>
-<script src="../../engine/wordPuzzle/wordPuzzleValidator.js"></script>
-<script src="../../engine/wordPuzzle/wordPuzzleEngine.js"></script>
-<script src="../../engine/question/dictationProvider.js"></script>
-<script src="../../engine/activity/dictationEngine.js"></script>
-<script src="../../engine/ui/dictationScreen.js"></script>
-<script src="../../engine/activity/quizEngine.js"></script>
-<script src="../../engine/ui/quizScreen.js"></script>
-<script src="../../engine/activity/activitySessionManager.js"></script>
+<script src="/engine/core/saveManager.js"></script>
+<script src="/engine/wordPuzzle/pathEngine.js"></script>
+<script src="/engine/wordPuzzle/difficultyEngine.js"></script>
+<script src="/engine/wordPuzzle/scoreEngine.js"></script>
+<script src="/engine/wordPuzzle/wordRepository.js"></script>
+<script src="/engine/wordPuzzle/wordPuzzleValidator.js"></script>
+<script src="/engine/wordPuzzle/wordPuzzleEngine.js"></script>
+<script src="/engine/question/dictationProvider.js"></script>
+<script src="/engine/activity/dictationEngine.js"></script>
+<script src="/engine/ui/dictationScreen.js"></script>
+<script src="/engine/activity/quizEngine.js"></script>
+<script src="/engine/ui/quizScreen.js"></script>
+<script src="/engine/activity/activitySessionManager.js"></script>
 <script>
 (async function(){
 const report=[];const key=window.ProfileContext.key("Tahouri_ActivitySession");
