@@ -10,6 +10,11 @@ window.App={resolveActivityById:id=>id==="resume-proof-activity"?window.__activi
 window.EngineManager={getEngine:name=>name==="WordPuzzleEngine"?window.WordPuzzleEngine:(name==="DictationEngine"?window.DictationEngine:(name==="QuizEngine"?window.QuizEngine:null))};
 </script>
 <script src="../../engine/core/saveManager.js"></script>
+<script src="../../engine/wordPuzzle/wordRepository.js"></script>
+<script src="../../engine/wordPuzzle/difficultyEngine.js"></script>
+<script src="../../engine/wordPuzzle/pathEngine.js"></script>
+<script src="../../engine/wordPuzzle/scoreEngine.js"></script>
+<script src="../../engine/wordPuzzle/wordPuzzleValidator.js"></script>
 <script src="../../engine/wordPuzzle/wordPuzzleEngine.js"></script>
 <script src="../../engine/question/dictationProvider.js"></script>
 <script src="../../engine/activity/dictationEngine.js"></script>
