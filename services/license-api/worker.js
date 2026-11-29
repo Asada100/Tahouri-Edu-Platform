@@ -6,7 +6,7 @@
  * license revocation, and admin search. Payment verification and signed
  * entitlement extension remain disabled until separately ported and tested.
  */
-const SERVICE_VERSION = "0.3.0-worker-signed-activation";
+const SERVICE_VERSION = "0.4.0-guardian-otp-test-auth";
 const SESSION_TTL_MS = 8 * 60 * 60 * 1000;
 const COOKIE_NAME = "tahouri_admin_session";
 const PRODUCT_ID = "tahouri-edu";
@@ -325,6 +325,10 @@ async function guardianSession(request, env, headers) {
   return json({ ok: true, authenticated: true, guardian: { fullName: row.fullName } }, 200, headers);
 }
 async function guardianLogout(request, env, headers) {
+  const origin = request.headers.get("Origin");
+  if (!origin || !allowedOrigin(request, env)) return error("مبدأ درخواست مجاز نیست.", 403, headers);
+  const contentType = String(request.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
+  if (contentType !== "application/json") return error("نوع محتوای درخواست باید application/json باشد.", 415, headers);
   const token = parseCookie(request, GUARDIAN_COOKIE_NAME);
   if (token) await env.DB.prepare("UPDATE guardian_sessions SET revoked_at = ? WHERE session_hash = ? AND revoked_at IS NULL")
     .bind(nowIso(), await sha256(token)).run();
