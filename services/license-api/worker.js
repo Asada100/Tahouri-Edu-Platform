@@ -286,7 +286,7 @@ async function guardianOtpVerify(request, env, headers) {
   const body = await bodyJson(request);
   const challengeId = bounded(body.challengeId, 100, "challengeId");
   const code = String(body.code ?? "").trim();
-  if (!/^\\d{6}$/.test(code)) return error("کد تأیید معتبر نیست یا منقضی شده است.", 400, headers);
+  if (!/^\d{6}$/.test(code)) return error("کد تأیید معتبر نیست یا منقضی شده است.", 400, headers);
   const codeHash = await hmacOtp(challengeId, code, env);
   const sessionToken = randomHex(32);
   const sessionHash = await sha256(sessionToken);
