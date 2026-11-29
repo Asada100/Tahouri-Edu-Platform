@@ -189,10 +189,10 @@ const OTP_IP_LIMIT = 5;
 const OTP_CONTACT_LIMIT = 3;
 
 function normalizeIranianMobile(value) {
-  let digits = String(value ?? "").replace(/[\\s()-]/g, "");
+  let digits = String(value ?? "").replace(/[\s()-]/g, "");
   if (digits.startsWith("+98")) digits = "0" + digits.slice(3);
   else if (digits.startsWith("0098")) digits = "0" + digits.slice(4);
-  if (!/^09\\d{9}$/.test(digits)) throw Object.assign(new Error("شمارهٔ همراه معتبر نیست."), { status: 400 });
+  if (!/^09\d{9}$/.test(digits)) throw Object.assign(new Error("شمارهٔ همراه معتبر نیست."), { status: 400 });
   return { normalized: "+98" + digits.slice(1), display: digits };
 }
 async function hmacOtp(challengeId, code, env) {
