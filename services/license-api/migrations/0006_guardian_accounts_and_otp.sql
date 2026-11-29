@@ -78,5 +78,5 @@ CREATE INDEX idx_otp_challenges_expiry
   ON otp_challenges(expires_at, consumed_at);
 
 INSERT INTO schema_migrations(version, applied_at)
-VALUES (15, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+VALUES (6, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 ON CONFLICT(version) DO NOTHING;
