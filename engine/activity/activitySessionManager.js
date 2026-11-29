@@ -1163,7 +1163,7 @@ const ActivitySessionManager = {
                     const child = data.matching && data.matching.state;
                     const childActivity = child && child.activity;
                     if (!child || !childActivity || childActivity.id !== activity.id + "::" + stage.id ||
-                        matchingEngine.restoreSession(child) !== true) {
+                        !matchingEngine.restoreSession(child)) {
                         rollbackMatching();
                         return false;
                     }
