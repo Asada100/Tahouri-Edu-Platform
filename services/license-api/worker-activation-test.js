@@ -1148,7 +1148,7 @@ async function main() {
             { fullName, mobile }, "https://asada100.github.io", ip);
         assert.equal(start.status, 202, "Synthetic guardian OTP request must succeed.");
         const challenge = await start.json();
-        assert.match(challenge.testCode || "", /^\\d{6}$/);
+        assert.match(challenge.testCode || "", /^\d{6}$/);
         const verified = await request(worker, env, "/api/guardians/otp/verify", "POST",
             { challengeId: challenge.challengeId, code: challenge.testCode },
             "https://asada100.github.io", ip);
