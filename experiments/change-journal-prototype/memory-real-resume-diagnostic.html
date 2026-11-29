@@ -60,11 +60,13 @@ reset();seed(false);reset();manager.currentSession=prior;const markupBeforeRejec
 const renderOk=await manager.resume(activity.id);
 check(renderOk===false&&manager.currentSession===prior&&!manager.gameplayActive&&ActivityManager.currentActivity===null&&ActivityState.current==="idle"&&document.getElementById("app").innerHTML===markupBeforeReject&&window.__events.length===0,"Memory screen rejection aborts resume","a false render result leaves the prior session and platform unpublished");
 
-// 4. Explicitly detect the in-progress first-card snapshot gap without masking it as acceptance.
+// 4. A one-card mid-turn snapshot must reconnect the engine pointer by stable card ID.
 reset();const seeded=seed();const saved=seeded.engineState;
-check(saved.cards.some(card=>card.flipped)&&!Object.prototype.hasOwnProperty.call(saved,"firstCard"),"known gap reproduced: Memory snapshot omits firstCard","the persisted card remains flipped but the snapshot has no reference identifying the active first card");
+check(saved.firstCardId==="a1"&&saved.cards.some(card=>card.id==="a1"&&card.flipped),"Memory snapshot records first-card identity","the active first card is stored by stable card ID, not by an unserializable object reference");
 reset();seed();reset();const midTurnOk=await manager.resume(activity.id);
-check(midTurnOk===true&&engine.cards.some(card=>card.flipped)&&engine.firstCard===null,"known gap reproduced: mid-turn resume loses first-card pointer","the restored board contains a face-up unmatched card while the engine has no firstCard reference; a second flip cannot complete that pair");
+check(midTurnOk===true&&engine.firstCard===engine.cards.find(card=>card.id==="a1"),"Memory mid-turn resume reconnects first-card reference","the restored engine points to the exact face-up card in its restored card array");
+engine.flipCard("a2");
+check(engine.matchedPairs===1&&engine.firstCard===null&&engine.secondCard===null,"Memory resumes and completes an in-progress pair","selecting the matching second card completes the pair and returns the engine to a stable turn state");
 
 SaveManager.remove(key);
 document.querySelector("#summary").textContent="PASS — "+report.length+"/6 Memory runtime assertions; 2 known mid-turn gaps reproduced";
