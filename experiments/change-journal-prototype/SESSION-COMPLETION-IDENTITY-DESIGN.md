@@ -793,3 +793,25 @@ This section supersedes any earlier statement in section 25 that the current exp
 **Next bounded task:** add actual-engine browser transaction acceptance tests for Memory, Puzzle/Jigsaw and Classification, including successful mid-session restore plus write/read-back failure and partial-restore rollback. Do not add another generic transaction wrapper or broaden the runtime changes until those tests identify the exact gaps.
 
 **Branch safety:** at this check, `experiment/local-change-journal-prototype` is 664 commits ahead and 1 behind `master` (diverged). Do not merge this branch wholesale. Any eventual promotion requires a separately reviewed, narrowly scoped integration plan and CI against the intended base.
+
+
+## 27. Memory actual-engine mid-turn resume repair — 2026-11-29
+
+**Runtime change:** commit `31e4a6990479a95c1bc394d213831f0897064d2a` updates `engine/activity/activitySessionManager.js` to persist Memory's `firstCardId`, `secondCardId` and `lockBoard` alongside the card snapshot. For a stable one-card turn, restore locates the restored card by ID and reconnects `engine.firstCard` to that exact object in `engine.cards`. This avoids serializing an object pointer that cannot survive JSON storage.
+
+**Actual-engine browser evidence:** CI run [46233625740](https://github.com/Asada100/Tahouri-Edu-Platform/actions/runs/46233625740), head `48d61d25c6d25ca4e9e11221a5f3bf996042d238`, completed successfully. The browser diagnostic loads the actual MemoryEngine, MemoryScreen, ActivitySessionManager and SaveManager sources.
+
+- Memory actual resume, rendering, and activity publication: PASS.
+- Real screen clicks reach MemoryEngine after resume: PASS.
+- Storage-write failure preserves raw bytes, engine state, screen markup and platform publication: PASS.
+- Screen rejection aborts the candidate without publishing it: PASS.
+- Snapshot records the stable first-card ID: PASS.
+- Restore reconnects the first-card pointer to the exact restored card object: PASS.
+- Selecting the matching second card completes the pair: PASS.
+- Total: 7/7 assertions; zero known one-card mid-turn gaps reproduced.
+
+The earlier run 206 failure was a stale runner expectation (6 assertions / 2 known gaps) after the diagnostic had been changed to 7 assertions / 0 gaps. The runner contract and summary were corrected; run 207 passed the assertions, and run 208 passed again with the corrected 7/7 summary.
+
+**Transient two-card state remains deliberately conservative:** if the snapshot records `lockBoard` or a `secondCardId`, restore currently turns unmatched face-up cards face-down and clears the turn pointers/lock. This avoids resuming into a permanently locked board, but it does not preserve the exact remaining mismatch-delay timer. A dedicated actual-engine + actual-screen test for this transient state, including a fresh click after resume, is still required. Final-pair completion timing and restoration of the `finished` state also remain unverified.
+
+**Scope boundary:** this is evidence for Memory only. It does not establish acceptance for Puzzle/Jigsaw or Classification, and it does not promote this experiment branch to `master` or deploy it to Pages/Worker/D1. The branch remains divergent; no merge or deployment was performed.
