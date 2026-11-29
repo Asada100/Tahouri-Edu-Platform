@@ -64,6 +64,9 @@ Production must provide secret storage for:
 Guardian OTP remains disabled in production by default. Enabling it requires
 an explicit GUARDIAN_OTP_PRODUCTION_ENABLED=true switch, a supported provider,
 provider credentials stored as secrets, and a verified OTP template. The
+Kavenegar VerifyLookup is sent with HTTPS POST form data; the recipient and OTP are not put in the URL.
+A successful API response with a message ID means the provider accepted/queued the request,
+not that the handset received the SMS. No delivery receipt callback/status polling is implemented yet.
 current Kavenegar adapter uses GUARDIAN_OTP_PROVIDER=kavenegar,
 KAVENEGAR_API_KEY, and KAVENEGAR_OTP_TEMPLATE. Never commit these values.
 Do not enable the switch until provider account, delivery behavior, limits,
