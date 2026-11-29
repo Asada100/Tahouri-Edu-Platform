@@ -178,6 +178,14 @@ async function main() {
     db.prepare("INSERT INTO student_accounts (student_id, full_name, grade_id, status, activation_status, created_at, updated_at) VALUES (?, ?, 'grade6', 'active', 'inactive', ?, ?)")
         .run(linkedStudentId, linkedStudentName, linkNow, linkNow);
 
+    const guardianLinkSessionToken = "c".repeat(64);
+    const priorGuardianSession = db.prepare("SELECT guardian_account_id, contact_id FROM guardian_sessions WHERE session_hash = ?")
+        .get(await sha256(guardianLinkSessionToken));
+    assert(priorGuardianSession, "Guardian test account must exist before invitation tests.");
+    await db.prepare("INSERT INTO guardian_sessions (session_hash, guardian_account_id, contact_id, created_at, expires_at) VALUES (?, ?, ?, ?, ?)")
+        .run(await sha256(guardianLinkSessionToken), priorGuardianSession.guardian_account_id,
+            priorGuardianSession.contact_id, linkNow, new Date(Date.now() + 3600000).toISOString());
+
     const adminSessionToken = "a".repeat(64);
     await db.prepare("INSERT INTO admin_sessions (session_hash, expires_at, created_at) VALUES (?, ?, ?)").run(
         await sha256(adminSessionToken), Date.now() + 3600000, linkNow
