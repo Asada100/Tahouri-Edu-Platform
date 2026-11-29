@@ -27,6 +27,10 @@ jobs:
         working-directory: services/license-api
         run: npm run release-check
 
+      - name: Admin panel JavaScript syntax check
+        working-directory: services/license-api
+        run: node --check admin/admin.js
+
       - name: Cloudflare Worker session revocation checks
         working-directory: services/license-api
         run: node worker-session-revocation-test.mjs
