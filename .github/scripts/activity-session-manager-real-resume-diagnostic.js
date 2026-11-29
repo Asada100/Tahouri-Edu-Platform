@@ -1,5 +1,5 @@
 'use strict';
-// Matching exit/resume coverage is included in the actual manager browser diagnostic.
+// Matching and Composite exit/resume coverage is included in the actual manager browser diagnostic.
 // The dashboard counter assertion is relative to prior lifecycle runs in this shared harness.
 const http=require('node:http'),fs=require('node:fs'),path=require('node:path'),{chromium}=require('playwright'),root=process.cwd();
 const server=http.createServer((req,res)=>{const p=decodeURIComponent(new URL(req.url,'http://127.0.0.1').pathname),relative=p==='/'?'/experiments/change-journal-prototype/activity-session-manager-real-resume-diagnostic.html':p,file=path.resolve(root,'.'+relative);if(!file.startsWith(root+path.sep)||!fs.existsSync(file)||!fs.statSync(file).isFile()){res.writeHead(404);res.end('Not found');return;}res.writeHead(200,{'content-type':path.extname(file)==='.html'?'text/html; charset=utf-8':'text/javascript; charset=utf-8'});fs.createReadStream(file).pipe(res);});
