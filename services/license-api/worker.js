@@ -600,10 +600,10 @@ async function verifyGuardianOtp(request, env, headers) {
   const results = await env.DB.batch([
     env.DB.prepare("UPDATE otp_challenges SET consumed_at = ? WHERE challenge_id = ? AND code_hash = ? AND consumed_at IS NULL AND expires_at > ? AND failed_attempts < 5")
       .bind(now, challengeId, suppliedHash, now),
-    env.DB.prepare("UPDATE guardian_contacts SET status = 'verified', verified_at = COALESCE(verified_at, ?), updated_at = ? WHERE contact_id = ? AND EXISTS (SELECT 1 FROM otp_challenges WHERE challenge_id = ? AND consumed_at = ?)")
-      .bind(now, now, row.contactId, challengeId, now),
-    env.DB.prepare("INSERT INTO guardian_sessions (session_hash, guardian_account_id, contact_id, created_at, expires_at) SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM otp_challenges WHERE challenge_id = ? AND consumed_at = ?) AND EXISTS (SELECT 1 FROM guardian_contacts WHERE contact_id = ? AND status = 'verified')")
-      .bind(tokenHash, row.guardianAccountId, row.contactId, now, expiresAt, challengeId, now, row.contactId)
+    env.DB.prepare("UPDATE guardian_contacts SET status = 'verified', verified_at = COALESCE(verified_at, ?), updated_at = ? WHERE contact_id = ? AND changes() = 1")
+      .bind(now, now, row.contactId),
+    env.DB.prepare("INSERT INTO guardian_sessions (session_hash, guardian_account_id, contact_id, created_at, expires_at) SELECT ?, ?, ?, ?, ? WHERE changes() = 1 AND EXISTS (SELECT 1 FROM guardian_contacts WHERE contact_id = ? AND status = 'verified')")
+      .bind(tokenHash, row.guardianAccountId, row.contactId, now, expiresAt, row.contactId)
   ]);
   if (!Array.isArray(results) || results.length !== 3 ||
       Number(results[0]?.meta?.changes || 0) !== 1 ||
@@ -628,6 +628,10 @@ async function requireGuardian(request, env) {
 }
 async function guardianSessionRoute(request, env, url, headers) {
   if (request.method === "POST" && url.pathname === "/api/guardians/logout") {
+    const origin = request.headers.get("Origin");
+    if (!origin || !allowedOrigin(request, env)) return error("مبدأ درخواست مجاز نیست.", 403, headers);
+    const contentType = String(request.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
+    if (contentType !== "application/json") return error("نوع محتوای درخواست باید application/json باشد.", 415, headers);
     const token = parseCookie(request, GUARDIAN_COOKIE_NAME);
     if (token) await env.DB.prepare("UPDATE guardian_sessions SET revoked_at = ? WHERE session_hash = ? AND revoked_at IS NULL")
       .bind(nowIso(), await sha256(token)).run();
