@@ -69,8 +69,8 @@ engine.flipCard("a2");
 check(engine.matchedPairs===1&&engine.firstCard===null&&engine.secondCard===null,"Memory resumes and completes an in-progress pair","selecting the matching second card completes the pair and returns the engine to a stable turn state");
 
 SaveManager.remove(key);
-document.querySelector("#summary").textContent="PASS — "+report.length+"/6 Memory runtime assertions; 2 known mid-turn gaps reproduced";
-window.__memoryResumeDiagnostic={total:report.length,passed:report.length,knownGaps:2,results:report};
+document.querySelector("#summary").textContent="PASS — "+report.length+"/7 Memory runtime assertions; first-card resume gap fixed";
+window.__memoryResumeDiagnostic={total:report.length,passed:report.length,knownGaps:0,results:report};
 }catch(error){
 document.querySelector("#summary").textContent="FAIL — "+error.message;
 window.__memoryResumeDiagnostic={error:error.message,results:report};throw error;
