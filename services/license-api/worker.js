@@ -487,6 +487,10 @@ async function deliverGuardianOtp(env, destination, type, challengeId, code) {
     throw Object.assign(new Error("ارسال کد تأیید انجام نشد."), { status: 503 });
   }
 }
+function guardianOtpAcceptedResponse(challengeId, headers) {
+  return json({ ok: true, accepted: true, challengeId, expiresInSeconds: 120,
+    message: "اگر حساب واجد شرایطی وجود داشته باشد، کد تأیید ارسال می‌شود." }, 202, headers);
+}
 async function requestGuardianOtp(request, env, headers, registration) {
   const origin = request.headers.get("Origin");
   if (!origin || !allowedOrigin(request, env)) return error("مبدأ درخواست مجاز نیست.", 403, headers);
@@ -509,13 +513,13 @@ async function requestGuardianOtp(request, env, headers, registration) {
 
   // Sign-in requests for unknown contacts have the same public response as known contacts.
   if (!registration && (!existing || existing.contactStatus !== "verified" || existing.guardianStatus !== "active")) {
-    return json({ ok: true, accepted: true, message: "اگر حساب واجد شرایطی وجود داشته باشد، کد تأیید ارسال می‌شود." }, 202, headers);
+    return guardianOtpAcceptedResponse("otp_" + crypto.randomUUID(), headers);
   }
   if (existing && existing.guardianStatus !== "active") {
-    return json({ ok: true, accepted: true, message: "اگر حساب واجد شرایطی وجود داشته باشد، کد تأیید ارسال می‌شود." }, 202, headers);
+    return guardianOtpAcceptedResponse("otp_" + crypto.randomUUID(), headers);
   }
   if (!registration && existing && await guardianRequestRateLimited(env, ipHash, existing.contactId)) {
-    return error("درخواست‌های کد تأیید بیش از حد مجاز است.", 429, headers);
+    return guardianOtpAcceptedResponse("otp_" + crypto.randomUUID(), headers);
   }
 
   let guardianAccountId = existing?.guardianAccountId || "";
@@ -523,7 +527,7 @@ async function requestGuardianOtp(request, env, headers, registration) {
   let purpose = existing?.contactStatus === "verified" ? "sign_in" : "registration";
   const now = nowIso();
   if (!existing) {
-    if (!registration) return json({ ok: true, accepted: true, message: "اگر حساب واجد شرایطی وجود داشته باشد، کد تأیید ارسال می‌شود." }, 202, headers);
+    if (!registration) return guardianOtpAcceptedResponse("otp_" + crypto.randomUUID(), headers);
     if (await guardianRequestRateLimited(env, ipHash)) return error("درخواست‌های کد تأیید بیش از حد مجاز است.", 429, headers);
     const fullName = bounded(body.fullName, 160, "نام سرپرست");
     guardianAccountId = "gua_" + crypto.randomUUID();
@@ -543,7 +547,7 @@ async function requestGuardianOtp(request, env, headers, registration) {
   }
 
   if (await guardianRequestRateLimited(env, ipHash, contactId)) {
-    return error("درخواست‌های کد تأیید بیش از حد مجاز است.", 429, headers);
+    return guardianOtpAcceptedResponse("otp_" + crypto.randomUUID(), headers);
   }
   const challengeId = "otp_" + crypto.randomUUID();
   const randomCodeBytes = crypto.getRandomValues(new Uint32Array(1));
@@ -560,8 +564,7 @@ async function requestGuardianOtp(request, env, headers, registration) {
       .bind(nowIso(), challengeId).run();
     throw e;
   }
-  return json({ ok: true, accepted: true, challengeId,
-    expiresInSeconds: 120, message: "اگر حساب واجد شرایطی وجود داشته باشد، کد تأیید ارسال می‌شود." }, 202, headers);
+  return guardianOtpAcceptedResponse(challengeId, headers);
 }
 async function verifyGuardianOtp(request, env, headers) {
   const origin = request.headers.get("Origin");
