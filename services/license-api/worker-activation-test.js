@@ -103,7 +103,7 @@ async function main() {
     assert.equal(guardianStartBody.ok, true);
     assert.equal(guardianStartBody.expiresInSeconds, 120);
     assert.match(guardianStartBody.challengeId, /^otp_/);
-    assert.match(guardianStartBody.testCode, /^\\d{6}$/);
+    assert.match(guardianStartBody.testCode, /^\d{6}$/);
     const guardianChallenge = db.prepare("SELECT purpose, code_hash, expires_at, failed_attempts, delivery_provider FROM otp_challenges WHERE challenge_id = ?")
         .get(guardianStartBody.challengeId);
     assert.equal(guardianChallenge.purpose, "registration");
