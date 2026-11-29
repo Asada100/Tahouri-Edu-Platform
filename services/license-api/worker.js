@@ -247,7 +247,10 @@ async function sendGuardianOtp(mobile, code, env) {
     throw Object.assign(new Error("OTP provider rejected the request."), { code: "provider_rejected" });
   }
   const entry = Array.isArray(payload.entries) ? payload.entries[0] : payload.entries;
-  const reference = entry?.messageid == null ? null : String(entry.messageid);
+  if (!entry || entry.messageid == null || !Number.isInteger(Number(entry.status))) {
+    throw Object.assign(new Error("OTP provider returned an incomplete acceptance response."), { code: "provider_invalid_response" });
+  }
+  const reference = String(entry.messageid);
   return { provider: "kavenegar", reference };
 }
 
