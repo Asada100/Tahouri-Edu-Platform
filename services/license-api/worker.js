@@ -322,7 +322,21 @@ async function guardianOtpRequest(request, env, headers) {
     "INSERT INTO otp_challenges (challenge_id, guardian_account_id, contact_id, purpose, code_hash, created_at, expires_at, failed_attempts, max_attempts, request_ip_hash, delivery_provider, delivery_reference) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 5, ?, ?, ?)"
   ).bind(challengeId, contact.guardianAccountId, contact.contactId, purpose, codeHash, createdAt, expiresAt,
       ipHash, isTestDelivery ? "test" : "pending", isTestDelivery ? "test-only" : null));
-  await env.DB.batch(statements);
+  try {
+    await env.DB.batch(statements);
+  } catch (cause) {
+    // A concurrent first request may have inserted this pending contact after
+    // our lookup. The unique partial index rolls back this whole batch, so no
+    // orphan guardian account or OTP challenge is created.
+    const existingContact = await env.DB.prepare(
+      "SELECT contact_id FROM guardian_contacts WHERE contact_type = 'mobile' AND normalized_value = ? AND status IN ('pending','verified') LIMIT 1"
+    ).bind(mobile.normalized).first();
+    if (existingContact) {
+      return json({ ok: false, code: "guardian_contact_request_in_progress",
+        message: "برای این شماره درخواست ثبت‌نام در حال انجام است. کمی بعد دوباره تلاش کنید." }, 409, headers);
+    }
+    throw cause;
+  }
 
   if (!isTestDelivery) {
     try {
