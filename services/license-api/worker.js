@@ -353,9 +353,11 @@ async function acceptGuardianInvitation(request, env, headers) {
     env.DB.prepare("UPDATE guardian_student_invitations SET consumed_at = ?, consumed_by_guardian_account_id = ? WHERE invitation_id = ? AND consumed_at IS NULL AND revoked_at IS NULL AND expires_at > ?")
       .bind(now, guardian.guardianAccountId, invitation.invitationId, now),
     env.DB.prepare("INSERT INTO guardian_student_links (guardian_account_id, student_id, relationship, status, created_at, updated_at) SELECT ?, student_id, 'guardian', 'active', ?, ? FROM guardian_student_invitations WHERE invitation_id = ? AND consumed_at = ? AND consumed_by_guardian_account_id = ? ON CONFLICT(guardian_account_id, student_id) DO UPDATE SET status = 'active', updated_at = excluded.updated_at")
-      .bind(guardian.guardianAccountId, now, now, invitation.invitationId, now, guardian.guardianAccountId)
+      .bind(guardian.guardianAccountId, now, now, invitation.invitationId, now, guardian.guardianAccountId),
+    env.DB.prepare("INSERT INTO audit_log (event_type, actor, license_id, code_hash, created_at, metadata_json) SELECT 'guardian.student.linked', 'guardian', NULL, NULL, ?, ? WHERE EXISTS (SELECT 1 FROM guardian_student_links WHERE guardian_account_id = ? AND student_id = ? AND status = 'active')")
+      .bind(now, JSON.stringify({ studentId: invitation.studentId, invitationId: invitation.invitationId }), guardian.guardianAccountId, invitation.studentId)
   ]);
-  if (Number(results?.[0]?.meta?.changes || 0) !== 1 || Number(results?.[1]?.meta?.changes || 0) !== 1) {
+  if (Number(results?.[0]?.meta?.changes || 0) !== 1 || Number(results?.[1]?.meta?.changes || 0) !== 1 || Number(results?.[2]?.meta?.changes || 0) !== 1) {
     return error("دعوت‌نامه معتبر نیست یا قبلاً استفاده شده است.", 400, headers);
   }
   return json({ ok: true, linked: true, studentId: invitation.studentId }, 200, headers);
