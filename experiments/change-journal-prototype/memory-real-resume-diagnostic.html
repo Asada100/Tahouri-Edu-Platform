@@ -47,7 +47,8 @@ reset();seed(false);reset();const ok=await manager.resume(activity.id);
 const renderedCards=document.querySelectorAll(".memoryCard");
 check(ok===true&&renderedCards.length===4&&manager.currentSession.status==="active"&&ActivityManager.currentActivity===activity&&ActivityState.current==="playing"&&document.body.classList.contains("activity-playing")&&!!document.getElementById(manager.exitControlId),"actual Memory engine and screen resume",JSON.stringify({ok,cards:renderedCards.length,status:manager.currentSession&&manager.currentSession.status,activity:ActivityManager.currentActivity===activity,activityState:ActivityState.current,events:window.__events.map(x=>x.name)}));
 renderedCards[1].click();
-check(engine.moves===1&&engine.secondCard!==null,"restored Memory screen card click reaches actual engine","a card click after resume mutates the real MemoryEngine state");
+renderedCards[2].click();
+check(engine.moves===1&&engine.secondCard!==null,"restored Memory screen card clicks reach actual engine","two card clicks after resume complete a turn in the real MemoryEngine state");
 
 // 2. Durable write failure must restore engine, score, markup, raw bytes and platform publication.
 reset();seed(false);reset();const beforeRaw=SaveManager.readRaw(key).value;const beforeEngine=JSON.stringify({activity:engine.activity,cards:engine.cards,firstCard:engine.firstCard,matchedPairs:engine.matchedPairs,moves:engine.moves,totalPairs:engine.totalPairs,finished:engine.finished});const beforeMarkup=document.getElementById("app").innerHTML;const prior={id:"prior-session"};manager.currentSession=prior;SaveManager.writeRaw=()=>false;
