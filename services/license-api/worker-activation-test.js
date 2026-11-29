@@ -100,12 +100,15 @@ async function main() {
     // The Kavenegar adapter is exercised with a mocked HTTP response; no real SMS is sent.
     const originalFetch = globalThis.fetch;
     globalThis.fetch = async (url, options) => {
-        assert.ok(String(url).includes("https://api.kavenegar.com/v1/mock-api-key/verify/lookup.json"));
-        assert.equal(options.method, "GET");
+        assert.equal(String(url), "https://api.kavenegar.com/v1/mock-api-key/verify/lookup.json");
+        assert.equal(options.method, "POST");
         const parsed = new URL(String(url));
-        assert.equal(parsed.searchParams.get("receptor"), "09120001111");
-        assert.equal(parsed.searchParams.get("template"), "tahouri_test");
-        assert.match(parsed.searchParams.get("token"), /^\d{6}$/);
+        assert.equal(parsed.search, "", "Recipient and OTP must never be placed in the request URL.");
+        assert.equal(options.headers["content-type"], "application/x-www-form-urlencoded");
+        const form = new URLSearchParams(options.body);
+        assert.equal(form.get("receptor"), "09120001111");
+        assert.equal(form.get("template"), "tahouri_test");
+        assert.match(form.get("token"), /^\d{6}$/);
         return new Response(JSON.stringify({
             return: { status: 200, message: "تایید شد" },
             entries: { messageid: 987654321, status: 1, statustext: "در صف ارسال" }
