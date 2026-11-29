@@ -141,6 +141,23 @@ async function main() {
         const failedRecord = db.prepare("SELECT delivery_provider, expires_at FROM otp_challenges WHERE contact_id = (SELECT contact_id FROM guardian_contacts WHERE normalized_value = '+989120002222') ORDER BY created_at DESC LIMIT 1").get();
         assert.equal(failedRecord.delivery_provider, "kavenegar_failed");
         assert.ok(Date.parse(failedRecord.expires_at) <= Date.now(), "Failed delivery challenge must expire immediately.");
+
+        globalThis.fetch = async () => new Response(JSON.stringify({
+            return: { status: 200, message: "تایید شد" }
+        }), { status: 200, headers: { "content-type": "application/json" } });
+        const malformedStart = await request(worker, providerEnv, "/api/guardians/otp/request", "POST", {
+            fullName: "Malformed Provider Guardian", mobile: "09120004444"
+        }, "https://asada100.github.io", "203.0.113.72");
+        assert.equal(malformedStart.status, 503, "A success envelope without a message entry must fail closed.");
+        const malformedRecord = db.prepare("SELECT delivery_provider, expires_at FROM otp_challenges WHERE contact_id = (SELECT contact_id FROM guardian_contacts WHERE normalized_value = '+989120004444') ORDER BY created_at DESC LIMIT 1").get();
+        assert.equal(malformedRecord.delivery_provider, "kavenegar_failed");
+        assert.ok(Date.parse(malformedRecord.expires_at) <= Date.now(), "Malformed provider response must expire its challenge immediately.");
+
+        globalThis.fetch = async () => new Response("upstream unavailable", { status: 502 });
+        const httpFailureStart = await request(worker, providerEnv, "/api/guardians/otp/request", "POST", {
+            fullName: "HTTP Failure Guardian", mobile: "09120005555"
+        }, "https://asada100.github.io", "203.0.113.73");
+        assert.equal(httpFailureStart.status, 503, "Non-2xx provider HTTP responses must fail closed.");
     } finally {
         globalThis.fetch = originalFetch;
     }
