@@ -436,6 +436,53 @@ async function main() {
     assert.equal(guardianStudentsBody.students[0].studentId, linkedStudentId);
     assert.equal(guardianStudentsBody.students[0].fullName, linkedStudentName);
 
+    // A second verified guardian must not see the first guardian's linked students.
+    const isolatedGuardianId = "guardian-isolation-test";
+    const isolatedContactId = "contact-isolation-test";
+    const isolatedSessionToken = "d".repeat(64);
+    await db.prepare("INSERT INTO guardian_accounts (guardian_account_id, full_name, status, created_at, updated_at) VALUES (?, ?, 'active', ?, ?)")
+        .run(isolatedGuardianId, "Guardian Isolation Test", linkNow, linkNow);
+    await db.prepare("INSERT INTO guardian_contacts (contact_id, guardian_account_id, contact_type, normalized_value, display_value, status, verified_at, created_at, updated_at) VALUES (?, ?, 'mobile', ?, ?, 'verified', ?, ?, ?)")
+        .run(isolatedContactId, isolatedGuardianId, "+989120009876", "09120009876", linkNow, linkNow, linkNow);
+    await db.prepare("INSERT INTO guardian_sessions (session_hash, guardian_account_id, contact_id, created_at, expires_at) VALUES (?, ?, ?, ?, ?)")
+        .run(await sha256(isolatedSessionToken), isolatedGuardianId, isolatedContactId, linkNow, new Date(Date.now() + 3600000).toISOString());
+    const isolatedGuardianStudents = await worker.fetch(new Request("https://api.example.test/api/guardians/students", {
+        method: "GET", headers: { cookie: "tahouri_guardian_session=" + isolatedSessionToken }
+    }), env);
+    assert.equal(isolatedGuardianStudents.status, 200);
+    assert.deepEqual((await isolatedGuardianStudents.json()).students, [],
+        "A different verified guardian must not see another guardian's student links.");
+
+    // Two guardians racing to accept one invitation must produce exactly one link and one success.
+    const raceStudentId = "student-guardian-invitation-race";
+    await db.prepare("INSERT INTO student_accounts (student_id, full_name, grade_id, status, activation_status, created_at, updated_at) VALUES (?, ?, 'grade6', 'active', 'inactive', ?, ?)")
+        .run(raceStudentId, "دانش‌آموز آزمون رقابت دعوت‌نامه", linkNow, linkNow);
+    const raceInvitationResponse = await worker.fetch(new Request("https://api.example.test/api/admin/guardians/invitations", {
+        method: "POST",
+        headers: { cookie: "tahouri_admin_session=" + adminSessionToken, origin: env.ADMIN_ORIGIN,
+            "content-type": "application/json" },
+        body: JSON.stringify({ studentId: raceStudentId })
+    }), env);
+    assert.equal(raceInvitationResponse.status, 201);
+    const raceInvitation = (await raceInvitationResponse.json()).invitation;
+    const raceAcceptRequests = [guardianLinkSessionToken, isolatedSessionToken].map(sessionToken =>
+        worker.fetch(new Request("https://api.example.test/api/guardians/invitations/accept", {
+            method: "POST",
+            headers: { cookie: "tahouri_guardian_session=" + sessionToken,
+                origin: env.APP_ORIGIN, "content-type": "application/json" },
+            body: JSON.stringify({ invitationToken: raceInvitation.token })
+        }), env));
+    const raceAcceptResponses = await Promise.all(raceAcceptRequests);
+    assert.deepEqual(raceAcceptResponses.map(response => response.status).sort((a, b) => a - b), [200, 400],
+        "Exactly one guardian may win a concurrent invitation acceptance.");
+    assert.equal(Number(db.prepare("SELECT COUNT(*) AS n FROM guardian_student_links WHERE student_id = ? AND status = 'active'")
+        .get(raceStudentId).n), 1, "A concurrent invitation acceptance must create exactly one active guardian link.");
+    const raceConsumedBy = db.prepare("SELECT consumed_by_guardian_account_id FROM guardian_student_invitations WHERE invitation_id = ?")
+        .get(raceInvitation.invitationId).consumed_by_guardian_account_id;
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM guardian_student_links WHERE student_id = ? AND guardian_account_id = ? AND status = 'active'")
+        .get(raceStudentId, raceConsumedBy).n, 1,
+        "The only active link must belong to the guardian who consumed the invitation.");
+
     const expiredToken = "b".repeat(64);
     const expiredInvitationId = "gsi_expired_test";
     await db.prepare("INSERT INTO guardian_student_invitations (invitation_id, student_id, token_hash, created_by, created_at, expires_at) VALUES (?, ?, ?, 'admin', ?, ?)")
