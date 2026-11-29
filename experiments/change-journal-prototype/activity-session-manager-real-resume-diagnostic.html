@@ -7,8 +7,8 @@ window.ActivityManager={currentActivity:null,getCurrent(){return this.currentAct
 window.Navigation={dashboardOpens:0,openDashboard(){this.dashboardOpens++;}};
 window.ActivityState={current:"idle",set(v){this.current=v;},get(){return this.current;}};
 window.ScoreManager={score:0,correct:0,wrong:0,reset(){this.score=0;this.correct=0;this.wrong=0;}};
-window.App={resolveActivityById:id=>id==="resume-proof-activity"?window.__activity:(id==="dictation-resume-proof"?window.__dictationActivity:(id==="quiz-resume-proof"?window.__quizActivity:null))};
-window.EngineManager={getEngine:name=>name==="WordPuzzleEngine"?window.WordPuzzleEngine:(name==="DictationEngine"?window.DictationEngine:(name==="QuizEngine"?window.QuizEngine:null))};
+window.App={resolveActivityById:id=>id==="resume-proof-activity"?window.__activity:(id==="dictation-resume-proof"?window.__dictationActivity:(id==="quiz-resume-proof"?window.__quizActivity:(id==="matching-resume-proof"?window.__matchingActivity:null)))};
+window.EngineManager={getEngine:name=>name==="WordPuzzleEngine"?window.WordPuzzleEngine:(name==="DictationEngine"?window.DictationEngine:(name==="QuizEngine"?window.QuizEngine:(name==="matching"||name==="MatchingEngine"?window.MatchingEngine:null)))};
 </script>
 <script src="/engine/core/saveManager.js"></script>
 <script src="/engine/wordPuzzle/pathEngine.js"></script>
@@ -22,6 +22,11 @@ window.EngineManager={getEngine:name=>name==="WordPuzzleEngine"?window.WordPuzzl
 <script src="/engine/ui/dictationScreen.js"></script>
 <script src="/engine/activity/quizEngine.js"></script>
 <script src="/engine/ui/quizScreen.js"></script>
+<script src="/engine/question/matchingProvider.js"></script>
+<script src="/engine/activity/matchingTypes/matchingTypeRegistry.js"></script>
+<script src="/engine/activity/matchingTypes/basicMatching.js"></script>
+<script src="/engine/activity/matchingEngine.js"></script>
+<script src="/engine/ui/matchingScreen.js"></script>
 <script src="/engine/activity/activitySessionManager.js"></script>
 <script>
 (async function(){
@@ -272,4 +277,56 @@ try{
  document.querySelector("#summary").textContent="FAIL — "+error.message;
  window.__quizResumeDiagnostic={total:5,reproduced:report.length,error:error.message,results:report};throw error;
 }
-})();</script></body></html>
+})();</script><script>
+(async function(){
+const report=[];const key=window.ProfileContext.key("Tahouri_ActivitySession");
+const engine=window.MatchingEngine,manager=window.ActivitySessionManager;
+const activity={id:"matching-resume-proof",title:"Matching resume proof",engine:"matching",type:"matching",matching:{type:"basic",instruction:"موارد مرتبط را وصل کن.",pairs:[
+{id:"p1",left:{id:"l1",value:"۲",text:"۲"},right:{id:"r-even",value:"زوج",text:"زوج"}},
+{id:"p2",left:{id:"l2",value:"۳",text:"۳"},right:{id:"r-odd",value:"فرد",text:"فرد"}},
+{id:"p3",left:{id:"l3",value:"۴",text:"۴"},right:{id:"r-even",value:"زوج",text:"زوج"}}
+]}};
+window.__matchingActivity=activity;
+const originalInstall=manager.installExitControl;
+manager.installExitControl=()=>{manager.removeExitControl();const b=document.createElement("button");b.id=manager.exitControlId;document.body.appendChild(b);};
+function reset(){
+ manager.currentSession=null;manager.gameplayActive=false;manager.restoringSession=false;
+ engine.reset();window.ActivityManager.currentActivity=null;window.ActivityState.current="idle";
+ document.body.classList.remove("activity-playing");while(document.getElementById(manager.exitControlId))document.getElementById(manager.exitControlId).remove();
+ document.getElementById("app").innerHTML="";window.__events=[];
+ manager.installExitControl=originalInstall;window.SaveManager.remove(key);
+}
+function check(ok,name,detail){if(!ok)throw Error("ASSERTION FAILED: "+name+" — "+detail);report.push({name,detail});console.log("PASS — "+name+" — "+detail);}
+try{
+ reset();
+ const started=engine.start(activity);
+ if(!started)throw Error("MatchingEngine failed to start test activity");
+ engine.select("left","l1");engine.select("right","r-even");
+ const matchedBefore=engine.matchedPairs.length===1&&engine.matchedLeftIds.includes("l1");
+ window.ActivityManager.currentActivity=activity;window.ActivityState.current="playing";document.body.classList.add("activity-playing");
+ manager.currentSession=manager.begin(activity);manager.gameplayActive=true;manager.installExitControl();
+ const exitOk=manager.exit();
+ const saved=JSON.parse(window.SaveManager.readRaw(key).value);
+ check(exitOk===true&&matchedBefore&&saved.status==="resumable"&&saved.engineState.kind==="matching"&&
+ saved.engineState.state.matchedPairs.length===1&&saved.engineState.state.moves===1&&
+ window.ActivityManager.currentActivity===null&&window.ActivityState.current==="idle"&&
+ window.Navigation.dashboardOpens===1,
+ "Matching exit persists partial matching progress",
+ "one completed relation and move count survive exit in the profile-scoped resumable snapshot");
+ const resumed=await manager.resume(activity.id);
+ check(resumed===true&&manager.currentSession.status==="active"&&manager.gameplayActive&&
+ engine.matchedPairs.length===1&&engine.matchedLeftIds.includes("l1")&&engine.moves===1&&
+ window.ActivityManager.currentActivity===activity&&window.ActivityState.current==="playing"&&
+ document.getElementById("app").querySelector(".matchingScreen")&&
+ document.getElementById("app").textContent.includes("حرکت‌ها: 1"),
+ "Matching exit cycle restores engine and screen",
+ "actual MatchingEngine and MatchingScreen resume with prior matches and progress intact");
+ window.SaveManager.remove(key);
+ window.__matchingResumeDiagnostic={total:2,reproduced:report.length,results:report};
+ document.querySelector("#summary").textContent="PASS — 26/26 actual runtime transaction assertions";
+}catch(error){
+ window.__matchingResumeDiagnostic={total:2,reproduced:report.length,error:error.message,results:report};
+ document.querySelector("#summary").textContent="FAIL — "+error.message;throw error;
+}finally{manager.installExitControl=originalInstall;}
+})();
+</script></body></html>
