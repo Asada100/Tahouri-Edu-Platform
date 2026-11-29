@@ -223,13 +223,20 @@ async function sendGuardianOtp(mobile, code, env) {
 
   const endpoint = new URL("https://api.kavenegar.com/v1/" +
     encodeURIComponent(apiKey) + "/verify/lookup.json");
-  endpoint.searchParams.set("receptor", mobile);
-  endpoint.searchParams.set("token", code);
-  endpoint.searchParams.set("template", template);
+  const form = new URLSearchParams({
+    receptor: mobile,
+    token: code,
+    template
+  });
 
   const response = await fetch(endpoint.toString(), {
-    method: "GET",
-    headers: { "accept": "application/json", "cache-control": "no-store" },
+    method: "POST",
+    headers: {
+      "accept": "application/json",
+      "content-type": "application/x-www-form-urlencoded",
+      "cache-control": "no-store"
+    },
+    body: form.toString(),
     signal: AbortSignal.timeout(10000)
   });
   if (!response.ok) {
