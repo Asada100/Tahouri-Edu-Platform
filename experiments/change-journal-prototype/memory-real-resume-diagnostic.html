@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="fa" dir="rtl"><head><meta charset="utf-8"><title>Actual Memory resume diagnostic</title></head>
+<body><p id="summary">running</p><div id="app"></div>
+<script>
+window.__events=[];
+window.EventManager={emit(name,payload){window.__events.push({name,payload});}};
+window.ProfileContext={getStudentId:()=>"memory-resume-student",key:base=>base+":memory-resume-student"};
+window.ActivityManager={currentActivity:null,getCurrent(){return this.currentActivity;},resetRuntime(){this.currentActivity=null;}};
+window.ActivityState={current:"idle",set(value){this.current=value;}};
+window.ScoreManager={score:0,correct:0,wrong:0,reset(){this.score=0;this.correct=0;this.wrong=0;},addCorrect(){this.correct++;this.score+=10;},addWrong(){this.wrong++;},getResult(total){return {score:this.score,wrong:this.wrong,total};}};
+window.App={resolveActivityById(id){return id==="memory-resume-proof"?window.__memoryActivity:null;}};
+window.EngineManager={getEngine(name){return name==="MemoryEngine"?window.MemoryEngine:null;}};
+window.ActivityResult={create(value){return value;}};
+</script>
+<script src="/engine/core/saveManager.js"></script>
+<script src="/engine/activity/memoryEngine.js"></script>
+<script src="/engine/ui/memoryScreen.js"></script>
+<script src="/engine/activity/activitySessionManager.js"></script>
+<script>
+(async function(){
+const report=[],manager=window.ActivitySessionManager,engine=window.MemoryEngine,key=window.ProfileContext.key("Tahouri_ActivitySession");
+const activity={id:"memory-resume-proof",title:"آزمون بازیابی حافظه",engine:"MemoryEngine"};
+window.__memoryActivity=activity;
+const originals={write:SaveManager.writeRaw,read:SaveManager.readRaw,show:MemoryScreen.show,install:manager.installExitControl};
+function check(ok,name,detail){if(!ok)throw Error("ASSERTION FAILED: "+name+" — "+detail);report.push({name,detail});console.log("PASS — "+name+" — "+detail);}
+function seed(){
+engine.activity=activity;engine.cards=[
+{id:"a1",value:"آب",pairId:"a",flipped:true,matched:false},
+{id:"a2",value:"مایع",pairId:"a",flipped:false,matched:false},
+{id:"b1",value:"کتاب",pairId:"b",flipped:false,matched:false},
+{id:"b2",value:"خواندن",pairId:"b",flipped:false,matched:false}
+];engine.firstCard=engine.cards[0];engine.secondCard=null;engine.lockBoard=false;engine.matchedPairs=0;engine.moves=0;engine.totalPairs=2;engine.finished=false;
+ScoreManager.score=10;ScoreManager.correct=1;ScoreManager.wrong=0;
+const state=manager.snapshot(activity);
+const session={version:manager.VERSION,schemaVersion:manager.SCHEMA_VERSION,id:"memory-resume-session",profileId:"memory-resume-student",activityId:activity.id,activityType:"MemoryEngine",status:"resumable",startedAt:1,updatedAt:1,engineState:state};
+if(!SaveManager.save(key,session))throw Error("seed failed");return session;
+}
+function reset(){
+manager.currentSession=null;manager.gameplayActive=false;manager.restoringSession=false;
+ActivityManager.currentActivity=null;ActivityState.current="idle";document.body.classList.remove("activity-playing");
+while(document.getElementById(manager.exitControlId))document.getElementById(manager.exitControlId).remove();
+window.__events=[];MemoryScreen.show=originals.show;SaveManager.writeRaw=originals.write;SaveManager.readRaw=originals.read;manager.installExitControl=()=>{manager.removeExitControl();const b=document.createElement("button");b.id=manager.exitControlId;document.body.appendChild(b);};
+}
+try{
+// 1. Real engine/screen restore renders all saved cards and rebinds card interaction.
+reset();seed();reset();const ok=await manager.resume(activity.id);
+const renderedCards=document.querySelectorAll(".memoryCard");
+check(ok===true&&renderedCards.length===4&&manager.currentSession.status==="active"&&ActivityManager.currentActivity===activity&&ActivityState.current==="playing"&&document.body.classList.contains("activity-playing")&&!!document.getElementById(manager.exitControlId),"actual Memory engine and screen resume",JSON.stringify({ok,cards:renderedCards.length,status:manager.currentSession&&manager.currentSession.status,activity:ActivityManager.currentActivity===activity,activityState:ActivityState.current,events:window.__events.map(x=>x.name)}));
+renderedCards[1].click();
+check(engine.moves===1&&engine.secondCard!==null,"restored Memory screen card click reaches actual engine","a card click after resume mutates the real MemoryEngine state");
+
+// 2. Durable write failure must restore engine, score, markup, raw bytes and platform publication.
+reset();seed();reset();const beforeRaw=SaveManager.readRaw(key).value;const beforeEngine=JSON.stringify({activity:engine.activity,cards:engine.cards,firstCard:engine.firstCard,matchedPairs:engine.matchedPairs,moves:engine.moves,totalPairs:engine.totalPairs,finished:engine.finished});const beforeMarkup=document.getElementById("app").innerHTML;const prior={id:"prior-session"};manager.currentSession=prior;SaveManager.writeRaw=()=>false;
+const writeOk=await manager.resume(activity.id);SaveManager.writeRaw=originals.write;
+check(writeOk===false&&SaveManager.readRaw(key).value===beforeRaw&&manager.currentSession===prior&&JSON.stringify({activity:engine.activity,cards:engine.cards,firstCard:engine.firstCard,matchedPairs:engine.matchedPairs,moves:engine.moves,totalPairs:engine.totalPairs,finished:engine.finished})===beforeEngine&&document.getElementById("app").innerHTML===beforeMarkup&&!manager.gameplayActive&&ActivityManager.currentActivity===null&&ActivityState.current==="idle"&&window.__events.length===0,"Memory storage failure rolls back transaction","exact persisted bytes, engine state, screen markup and platform state remain unchanged");
+
+// 3. A rejected actual MemoryScreen render must not publish the candidate.
+reset();seed();reset();manager.currentSession=prior;const markupBeforeReject=document.getElementById("app").innerHTML;MemoryScreen.show=()=>false;
+const renderOk=await manager.resume(activity.id);
+check(renderOk===false&&manager.currentSession===prior&&!manager.gameplayActive&&ActivityManager.currentActivity===null&&ActivityState.current==="idle"&&document.getElementById("app").innerHTML===markupBeforeReject&&window.__events.length===0,"Memory screen rejection aborts resume","a false render result leaves the prior session and platform unpublished");
+
+// 4. Explicitly detect the in-progress first-card snapshot gap without masking it as acceptance.
+reset();const seeded=seed();const saved=seeded.engineState;
+check(saved.cards.some(card=>card.flipped)&&!Object.prototype.hasOwnProperty.call(saved,"firstCard"),"known gap reproduced: Memory snapshot omits firstCard","the persisted card remains flipped but the snapshot has no reference identifying the active first card");
+reset();seed();reset();const midTurnOk=await manager.resume(activity.id);
+check(midTurnOk===true&&engine.cards.some(card=>card.flipped)&&engine.firstCard===null,"known gap reproduced: mid-turn resume loses first-card pointer","the restored board contains a face-up unmatched card while the engine has no firstCard reference; a second flip cannot complete that pair");
+
+SaveManager.remove(key);
+document.querySelector("#summary").textContent="PASS — "+report.length+"/6 Memory runtime assertions; 2 known mid-turn gaps reproduced";
+window.__memoryResumeDiagnostic={total:report.length,passed:report.length,knownGaps:2,results:report};
+}catch(error){
+document.querySelector("#summary").textContent="FAIL — "+error.message;
+window.__memoryResumeDiagnostic={error:error.message,results:report};throw error;
+}finally{
+SaveManager.writeRaw=originals.write;SaveManager.readRaw=originals.read;MemoryScreen.show=originals.show;manager.installExitControl=originals.install;
+}
+})();
+</script></body></html>
