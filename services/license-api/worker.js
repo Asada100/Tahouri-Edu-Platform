@@ -509,7 +509,7 @@ async function guardianLogout(request, env, headers) {
   if (!origin || !allowedOrigin(request, env)) return error("مبدأ درخواست مجاز نیست.", 403, headers);
   const contentType = String(request.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
   if (contentType !== "application/json") return error("نوع محتوای درخواست باید application/json باشد.", 415, headers);
-  const token = parseCookie(request, GUARDIAN_COOKIE_NAME);
+  const token = bearerOrCookieToken(request, GUARDIAN_COOKIE_NAME);
   if (token) await env.DB.prepare("UPDATE guardian_sessions SET revoked_at = ? WHERE session_hash = ? AND revoked_at IS NULL")
     .bind(nowIso(), await sha256(token)).run();
   return json({ ok: true }, 200, { ...headers, "set-cookie": guardianCookie("", 0) });
