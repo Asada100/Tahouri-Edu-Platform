@@ -58,6 +58,8 @@ db.prepare("INSERT INTO guardian_student_links VALUES (?, ?, 'parent', 'active',
 db.prepare("INSERT INTO guardian_student_links VALUES (?, ?, 'parent', 'active', ?, ?)").run("guardian-b", "student-existing", now, now);
 assert.equal(db.prepare("SELECT COUNT(*) AS n FROM guardian_student_links WHERE student_id='student-existing' AND status='active'").get().n, 2);
 db.prepare("UPDATE guardian_contacts SET status = 'verified', verified_at = ? WHERE contact_id = ?").run(now, "contact-a");
+assert.throws(() => db.prepare("INSERT INTO guardian_contacts (contact_id, guardian_account_id, contact_type, normalized_value, display_value, status, created_at, updated_at) VALUES (?, ?, 'mobile', ?, ?, 'pending', ?, ?)").run("contact-pending-over-verified", "guardian-b", "+989121111111", "09121111111", now, now), /UNIQUE constraint failed/,
+    "A pending contact must not duplicate an already verified contact.");
 db.prepare("UPDATE guardian_contacts SET status = 'revoked' WHERE contact_id = ?").run("contact-b");
 db.prepare("UPDATE guardian_contacts SET normalized_value = '+989121111111' WHERE contact_id = ?").run("contact-b");
 assert.throws(() => db.prepare("UPDATE guardian_contacts SET status = 'verified', verified_at = ? WHERE contact_id = ?").run(now, "contact-b"), /UNIQUE constraint failed/);
