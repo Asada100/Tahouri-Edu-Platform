@@ -179,8 +179,8 @@ async function main() {
         .run(linkedStudentId, linkedStudentName, linkNow, linkNow);
 
     const adminSessionToken = "a".repeat(64);
-    await db.prepare("INSERT INTO admin_sessions (session_hash, expires_at) VALUES (?, ?)").run(
-        await sha256(adminSessionToken), Date.now() + 3600000
+    await db.prepare("INSERT INTO admin_sessions (session_hash, expires_at, created_at) VALUES (?, ?, ?)").run(
+        await sha256(adminSessionToken), Date.now() + 3600000, linkNow
     );
     const invitationResponse = await worker.fetch(new Request("https://api.example.test/api/admin/guardians/invitations", {
         method: "POST",
