@@ -87,8 +87,32 @@ freshCard.click();
 check(engine.firstCard===engine.cards.find(card=>card.id==="a2")&&engine.firstCard.flipped===true&&engine.lockBoard===false,
 "Memory accepts a fresh selection after transient resume","a real MemoryScreen click starts a new turn in the restored MemoryEngine");
 
+
+// 6. The final matched pair persists a pending finish deadline and resumes it only after commit.
+reset();seed(false);
+engine.cards.forEach(card=>{card.flipped=true;card.matched=true;});
+engine.firstCard=null;engine.secondCard=null;engine.lockBoard=true;
+engine.matchedPairs=2;engine.moves=2;engine.totalPairs=2;engine.finished=false;
+engine.finishPending=true;engine.finishDueAt=Date.now()+5000;engine.finishTimer=null;
+const finalState=manager.snapshot(activity);
+check(finalState.finishPending===true&&finalState.finishDueAt> Date.now()&&finalState.matchedPairs===finalState.totalPairs,
+"Memory snapshot preserves pending final completion","the final-pair deadline is stored with the fully matched board");
+const finalSession={version:manager.VERSION,schemaVersion:manager.SCHEMA_VERSION,id:"memory-final-session",profileId:"memory-resume-student",activityId:activity.id,activityType:"MemoryEngine",status:"resumable",startedAt:1,updatedAt:1,engineState:finalState};
+if(!SaveManager.save(key,finalSession))throw Error("final-pair seed failed");
+reset();const finalOk=await manager.resume(activity.id);
+check(finalOk===true&&engine.finishPending===true&&engine.finished===false&&engine.lockBoard===true&&engine.finishTimer!==null,
+"Memory pending finish is scheduled after durable resume","resume publishes the activity and only then starts the pending finish timer");
+engine.finishDueAt=Date.now()-1;engine.scheduleFinish();
+await new Promise(resolve=>setTimeout(resolve,30));
+const finishedEvents=window.__events.filter(item=>item.name==="activityFinished");
+check(engine.finished===true&&engine.finishPending===false&&finishedEvents.length===1,
+"Memory final completion emits exactly once","the restored timer completes the activity once and clears pending timer state");
+engine.finish();
+check(window.__events.filter(item=>item.name==="activityFinished").length===1,
+"Memory duplicate finish is suppressed","a second finish call cannot emit another activityFinished event");
+
 SaveManager.remove(key);
-document.querySelector("#summary").textContent="PASS — "+report.length+"/10 Memory runtime assertions; one-card and transient-turn resume verified";
+document.querySelector("#summary").textContent="PASS — "+report.length+"/14 Memory runtime assertions; mid-turn and final-completion resume verified";
 window.__memoryResumeDiagnostic={total:report.length,passed:report.length,knownGaps:0,results:report};
 }catch(error){
 document.querySelector("#summary").textContent="FAIL — "+error.message;
