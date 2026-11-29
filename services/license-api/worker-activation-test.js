@@ -207,6 +207,38 @@ async function main() {
         "Only a digest of the invitation token may be stored.");
     assert.notEqual(storedInvitation.token_hash, invitationBody.invitation.token);
 
+    const adminInvitationList = await worker.fetch(new Request("https://api.example.test/api/admin/guardians/invitations", {
+        headers: { cookie: "tahouri_admin_session=" + adminSessionToken }
+    }), env);
+    assert.equal(adminInvitationList.status, 200);
+    const listedInvitations = await adminInvitationList.json();
+    assert.ok(listedInvitations.invitations.some(item => item.invitationId === invitationBody.invitation.invitationId));
+    assert.equal(JSON.stringify(listedInvitations).includes(invitationBody.invitation.token), false,
+        "The admin invitation listing must never disclose bearer tokens.");
+
+    const revocableInvitationResponse = await worker.fetch(new Request("https://api.example.test/api/admin/guardians/invitations", {
+        method: "POST",
+        headers: { cookie: "tahouri_admin_session=" + adminSessionToken, origin: env.ADMIN_ORIGIN,
+            "content-type": "application/json" },
+        body: JSON.stringify({ studentId: linkedStudentId })
+    }), env);
+    assert.equal(revocableInvitationResponse.status, 201);
+    const revocableInvitation = (await revocableInvitationResponse.json()).invitation;
+    const revokeInvitationResponse = await worker.fetch(new Request("https://api.example.test/api/admin/guardians/invitations/revoke", {
+        method: "POST",
+        headers: { cookie: "tahouri_admin_session=" + adminSessionToken, origin: env.ADMIN_ORIGIN,
+            "content-type": "application/json" },
+        body: JSON.stringify({ invitationId: revocableInvitation.invitationId })
+    }), env);
+    assert.equal(revokeInvitationResponse.status, 200, "An administrator must be able to revoke an unused invitation.");
+    const revokedAccept = await worker.fetch(new Request("https://api.example.test/api/guardians/invitations/accept", {
+        method: "POST",
+        headers: { cookie: "tahouri_guardian_session=" + guardianLinkSessionToken,
+            origin: env.APP_ORIGIN, "content-type": "application/json" },
+        body: JSON.stringify({ invitationToken: revocableInvitation.token })
+    }), env);
+    assert.equal(revokedAccept.status, 400, "A revoked invitation must not be accepted.");
+
     const adminInvitationWithoutSession = await worker.fetch(new Request("https://api.example.test/api/admin/guardians/invitations", {
         method: "POST", headers: { origin: env.ADMIN_ORIGIN, "content-type": "application/json" },
         body: JSON.stringify({ studentId: linkedStudentId })
