@@ -63,6 +63,10 @@ jobs:
         working-directory: services/license-api
         run: npm run guardian-schema-test
 
+      - name: Guardian OTP API integration test
+        working-directory: services/license-api
+        run: npm run guardian-api-test
+
       - name: Backup and recovery checks
         working-directory: services/license-api
         run: npm run backup-recovery-test
