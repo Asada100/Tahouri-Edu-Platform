@@ -171,6 +171,35 @@ async function main() {
         const timeoutRecord = db.prepare("SELECT delivery_provider, expires_at FROM otp_challenges WHERE contact_id = (SELECT contact_id FROM guardian_contacts WHERE normalized_value = '+989120006666') ORDER BY created_at DESC LIMIT 1").get();
         assert.equal(timeoutRecord.delivery_provider, "kavenegar_failed");
         assert.ok(Date.parse(timeoutRecord.expires_at) <= Date.now(), "Timed-out delivery challenge must expire immediately.");
+
+        // Provider authentication failures and malformed JSON must never leave a usable challenge.
+        globalThis.fetch = async () => new Response("invalid credentials", { status: 401 });
+        const authFailureStart = await request(worker, providerEnv, "/api/guardians/otp/request", "POST", {
+            fullName: "Provider Auth Failure Guardian", mobile: "09120007777"
+        }, "https://asada100.github.io", "203.0.113.75");
+        assert.equal(authFailureStart.status, 503, "Provider HTTP 401 must fail closed.");
+
+        globalThis.fetch = async () => new Response("{not-json", {
+            status: 200, headers: { "content-type": "application/json" }
+        });
+        const invalidJsonStart = await request(worker, providerEnv, "/api/guardians/otp/request", "POST", {
+            fullName: "Invalid JSON Guardian", mobile: "09120008888"
+        }, "https://asada100.github.io", "203.0.113.76");
+        assert.equal(invalidJsonStart.status, 503, "Malformed provider JSON must fail closed.");
+        const invalidJsonRecord = db.prepare("SELECT delivery_provider, expires_at FROM otp_challenges WHERE contact_id = (SELECT contact_id FROM guardian_contacts WHERE normalized_value = '+989120008888') ORDER BY created_at DESC LIMIT 1").get();
+        assert.equal(invalidJsonRecord.delivery_provider, "kavenegar_failed");
+        assert.ok(Date.parse(invalidJsonRecord.expires_at) <= Date.now(),
+            "Malformed provider JSON must expire its challenge immediately.");
+
+        globalThis.fetch = async () => new Response(JSON.stringify({
+            return: { status: 200, message: "accepted" },
+            entries: { messageid: null, status: "queued" }
+        }), { status: 200, headers: { "content-type": "application/json" } });
+        const invalidEntryStart = await request(worker, providerEnv, "/api/guardians/otp/request", "POST", {
+            fullName: "Invalid Entry Guardian", mobile: "09120009999"
+        }, "https://asada100.github.io", "203.0.113.77");
+        assert.equal(invalidEntryStart.status, 503,
+            "A provider response without a numeric message ID and numeric status must fail closed.");
     } finally {
         globalThis.fetch = originalFetch;
     }
