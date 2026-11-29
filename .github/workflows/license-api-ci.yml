@@ -101,5 +101,8 @@ jobs:
 
       - name: Guardian account schema regression test
         run: npm run guardian-schema-test
+
+      - name: Guardian OTP API integration test
+        run: npm run guardian-api-test
       - name: Backup and recovery verification
         run: npm run backup-recovery-test
