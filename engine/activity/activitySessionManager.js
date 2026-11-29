@@ -80,6 +80,27 @@ const ActivitySessionManager = {
                 Number.isInteger(state.moves) && state.moves >= 0 &&
                 !!state.state && state.state.started === true;
         }
+        if (type === "composite") {
+            const state = data.state, composite = state && state.state, content = state && state.content;
+            if (data.kind !== "composite" || !state || state.type !== "composite" ||
+                !state.activity || state.activity.id !== session.activityId ||
+                !content || content.mode !== "composite" || !Array.isArray(content.stages) || !content.stages.length ||
+                !composite || composite.started !== true || composite.finished === true ||
+                !Number.isInteger(composite.currentStage) || composite.currentStage < 0 ||
+                composite.currentStage >= content.stages.length || !Array.isArray(composite.answers) ||
+                composite.answers.length > content.stages.length || !data.screen ||
+                (data.screen.activeMatchingStageId !== null && typeof data.screen.activeMatchingStageId !== "string")) return false;
+            const stage = content.stages[composite.currentStage];
+            if (stage.interaction === "matching") {
+                const child = data.matching;
+                return !!child && child.kind === "matching" && !!child.state &&
+                    child.state.type === "matching" && !!child.state.activity &&
+                    child.state.activity.id === session.activityId + "::" + stage.id &&
+                    child.state.state && child.state.state.started === true &&
+                    data.screen.activeMatchingStageId === stage.id;
+            }
+            return data.matching === null && data.screen.activeMatchingStageId === null;
+        }
         return false;
     },
 
@@ -204,6 +225,29 @@ const ActivitySessionManager = {
         const engineName = this.type(activity);
         const engine = this.getEngine(engineName);
         if (!engine) return null;
+
+        if (engineName === "composite") {
+            if (typeof engine.getSessionState !== "function") return null;
+            const state = engine.getSessionState();
+            if (!state || state.type !== "composite" ||
+                typeof CompositeActivityScreen === "undefined") return null;
+            const currentStage = state.content.stages[state.state.currentStage];
+            const matching = currentStage && currentStage.interaction === "matching" &&
+                typeof MatchingEngine !== "undefined" && typeof MatchingEngine.getSessionState === "function"
+                ? MatchingEngine.getSessionState() : null;
+            return {
+                kind: "composite",
+                state: JSON.parse(JSON.stringify(state)),
+                screen: {
+                    activeMatchingStageId: CompositeActivityScreen.activeMatchingStageId || null,
+                    selectedOptionId: CompositeActivityScreen.selectedOptionId || null
+                },
+                matching: matching ? {
+                    kind: "matching",
+                    state: JSON.parse(JSON.stringify(matching))
+                } : null
+            };
+        }
 
         if (engineName === "matching" || engineName === "MatchingEngine") {
             if (typeof engine.getSessionState !== "function") return null;
@@ -947,8 +991,12 @@ const ActivitySessionManager = {
             exitNode: document.getElementById(this.exitControlId)
         };
         Object.keys(engine).forEach(name => { previous.engine[name] = engine[name]; });
+        previous.matchingEngine = {};
+        if (typeof MatchingEngine !== "undefined") {
+            Object.keys(MatchingEngine).forEach(name => { previous.matchingEngine[name] = MatchingEngine[name]; });
+        }
         if (previous.score) Object.keys(ScoreManager).forEach(name => { previous.score[name] = ScoreManager[name]; });
-        ["QuizScreen", "MemoryScreen", "PuzzleScreen", "ClassificationScreen", "DictationScreen", "MatchingScreen"].forEach(name => {
+        ["QuizScreen", "MemoryScreen", "PuzzleScreen", "ClassificationScreen", "DictationScreen", "MatchingScreen", "CompositeActivityScreen"].forEach(name => {
             const screen = typeof window !== "undefined" ? window[name] : null;
             if (!screen) return;
             previous.screens[name] = {};
@@ -970,6 +1018,12 @@ const ActivitySessionManager = {
                     if (!Object.prototype.hasOwnProperty.call(previous.engine, name)) delete engine[name];
                 });
                 Object.assign(engine, previous.engine);
+                if (typeof MatchingEngine !== "undefined") {
+                    Object.keys(MatchingEngine).forEach(name => {
+                        if (!Object.prototype.hasOwnProperty.call(previous.matchingEngine, name)) delete MatchingEngine[name];
+                    });
+                    Object.assign(MatchingEngine, previous.matchingEngine);
+                }
                 if (previous.score) Object.assign(ScoreManager, previous.score);
                 Object.keys(previous.screens).forEach(name => {
                     const screen = window[name];
@@ -1081,6 +1135,65 @@ const ActivitySessionManager = {
 
         // Restore never calls engine.start(). Do not publish global activity
         // state until the engine has accepted its saved snapshot.
+        if (data.kind === "composite" && engineName === "composite") {
+            if (typeof engine.restoreSession !== "function" ||
+                typeof CompositeActivityScreen === "undefined" ||
+                typeof CompositeActivityScreen.render !== "function" ||
+                typeof MatchingEngine === "undefined" ||
+                typeof MatchingScreen === "undefined" || typeof MatchingScreen.show !== "function" ||
+                !data.state || !data.screen || !document.getElementById("app")) return false;
+
+            const matchingEngine = MatchingEngine;
+            const priorMatching = {};
+            Object.keys(matchingEngine).forEach(name => { priorMatching[name] = matchingEngine[name]; });
+            const rollbackMatching = () => {
+                Object.keys(matchingEngine).forEach(name => {
+                    if (!Object.prototype.hasOwnProperty.call(priorMatching, name)) delete matchingEngine[name];
+                });
+                Object.assign(matchingEngine, priorMatching);
+            };
+            try {
+                if (engine.restoreSession(data.state) !== true) return false;
+                CompositeActivityScreen.activity = activity;
+                CompositeActivityScreen.state = engine.getState();
+                CompositeActivityScreen.activeMatchingStageId = data.screen.activeMatchingStageId;
+                CompositeActivityScreen.selectedOptionId = data.screen.selectedOptionId;
+                const stage = engine.getCurrentStage();
+                if (stage && stage.interaction === "matching") {
+                    const child = data.matching && data.matching.state;
+                    const childActivity = child && child.activity;
+                    if (!child || !childActivity || childActivity.id !== activity.id + "::" + stage.id ||
+                        matchingEngine.restoreSession(child) !== true) {
+                        rollbackMatching();
+                        return false;
+                    }
+                    MatchingScreen.currentActivityId = childActivity.id;
+                    MatchingScreen.completedConnectionPaths = {};
+                    MatchingScreen.lastMessage = "";
+                    MatchingScreen.lastMessageType = "";
+                    MatchingScreen.show(matchingEngine.getState());
+                    if (!document.getElementById("app").querySelector(".matchingScreen")) {
+                        rollbackMatching();
+                        return false;
+                    }
+                } else {
+                    if (data.matching !== null) {
+                        rollbackMatching();
+                        return false;
+                    }
+                    CompositeActivityScreen.render();
+                    if (!document.getElementById("app").querySelector(".compositeActivityScreen")) {
+                        rollbackMatching();
+                        return false;
+                    }
+                }
+                return true;
+            } catch (error) {
+                rollbackMatching();
+                throw error;
+            }
+        }
+
         if (data.kind === "matching" && (engineName === "MatchingEngine" || engineName === "matching")) {
             if (typeof engine.restoreSession !== "function" ||
                 typeof MatchingScreen === "undefined" || typeof MatchingScreen.show !== "function" ||
