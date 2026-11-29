@@ -39,6 +39,33 @@ const MemoryEngine = {
     finishTimer: null,
     finishPending: false,
     finishDueAt: null,
+    mismatchTimer: null,
+    mismatchPending: false,
+    mismatchDueAt: null,
+
+    cancelMismatch: function() {
+        if (this.mismatchTimer !== null) clearTimeout(this.mismatchTimer);
+        this.mismatchTimer = null;
+        this.mismatchPending = false;
+        this.mismatchDueAt = null;
+    },
+
+    scheduleMismatch: function() {
+        if (!this.mismatchPending || this.finished) return false;
+        if (this.mismatchTimer !== null) clearTimeout(this.mismatchTimer);
+        const remaining = Math.max(0, Number(this.mismatchDueAt || Date.now()) - Date.now());
+        this.mismatchTimer = setTimeout(() => {
+            this.mismatchTimer = null;
+            if (!this.mismatchPending || this.finished) return;
+            this.cards.forEach(card => {
+                if (!card.matched) card.flipped = false;
+            });
+            this.mismatchPending = false;
+            this.mismatchDueAt = null;
+            this.resetTurn();
+        }, remaining);
+        return true;
+    },
 
     cancelFinish: function() {
         if (this.finishTimer !== null) clearTimeout(this.finishTimer);
@@ -70,6 +97,7 @@ const MemoryEngine = {
 
 
         this.cancelFinish();
+        this.cancelMismatch();
         this.activity =
             activity;
 
@@ -484,38 +512,9 @@ const MemoryEngine = {
         );
 
 
-        setTimeout(
-            function() {
-
-                if (
-                    MemoryEngine.firstCard
-                ) {
-
-                    MemoryEngine
-                        .firstCard
-                        .flipped =
-                        false;
-
-                }
-
-
-                if (
-                    MemoryEngine.secondCard
-                ) {
-
-                    MemoryEngine
-                        .secondCard
-                        .flipped =
-                        false;
-
-                }
-
-
-                MemoryEngine.resetTurn();
-
-            },
-            1000
-        );
+        this.mismatchPending = true;
+        this.mismatchDueAt = Date.now() + 1000;
+        this.scheduleMismatch();
 
     },
 
@@ -558,6 +557,7 @@ const MemoryEngine = {
 
     resetTurn: function() {
 
+        this.cancelMismatch();
         this.firstCard =
             null;
 
@@ -598,6 +598,7 @@ const MemoryEngine = {
 
         if (this.finished) return;
         this.cancelFinish();
+        this.cancelMismatch();
         this.finished = true;
 
 
