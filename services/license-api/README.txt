@@ -61,6 +61,14 @@ Production must provide secret storage for:
   TAHOURI_PAYMENT_PROVIDER=<real-provider-name>
   TAHOURI_ADMIN_ORIGIN=https://<admin-origin>
 
+Guardian OTP remains disabled in production by default. Enabling it requires
+an explicit GUARDIAN_OTP_PRODUCTION_ENABLED=true switch, a supported provider,
+provider credentials stored as secrets, and a verified OTP template. The
+current Kavenegar adapter uses GUARDIAN_OTP_PROVIDER=kavenegar,
+KAVENEGAR_API_KEY, and KAVENEGAR_OTP_TEMPLATE. Never commit these values.
+Do not enable the switch until provider account, delivery behavior, limits,
+and end-to-end mobile verification have been approved and tested.
+
 Never commit:
   - private signing keys
   - admin passwords
