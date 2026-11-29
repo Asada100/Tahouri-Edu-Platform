@@ -158,6 +158,19 @@ async function main() {
             fullName: "HTTP Failure Guardian", mobile: "09120005555"
         }, "https://asada100.github.io", "203.0.113.73");
         assert.equal(httpFailureStart.status, 503, "Non-2xx provider HTTP responses must fail closed.");
+
+        globalThis.fetch = async () => {
+            const timeoutError = new Error("The operation was aborted due to timeout");
+            timeoutError.name = "TimeoutError";
+            throw timeoutError;
+        };
+        const timeoutStart = await request(worker, providerEnv, "/api/guardians/otp/request", "POST", {
+            fullName: "Provider Timeout Guardian", mobile: "09120006666"
+        }, "https://asada100.github.io", "203.0.113.74");
+        assert.equal(timeoutStart.status, 503, "Provider timeouts must fail closed without exposing provider details.");
+        const timeoutRecord = db.prepare("SELECT delivery_provider, expires_at FROM otp_challenges WHERE contact_id = (SELECT contact_id FROM guardian_contacts WHERE normalized_value = '+989120006666') ORDER BY created_at DESC LIMIT 1").get();
+        assert.equal(timeoutRecord.delivery_provider, "kavenegar_failed");
+        assert.ok(Date.parse(timeoutRecord.expires_at) <= Date.now(), "Timed-out delivery challenge must expire immediately.");
     } finally {
         globalThis.fetch = originalFetch;
     }
