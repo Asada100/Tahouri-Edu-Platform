@@ -41,6 +41,12 @@ function corsHeaders(request, env) {
   return origin ? { "access-control-allow-origin": origin,
     "access-control-allow-credentials": "true", "vary": "Origin" } : {};
 }
+function bearerOrCookieToken(request, name) {
+  const authorization = String(request.headers.get("Authorization") || "");
+  const match = /^Bearer ([A-Fa-f0-9]{64})$/.exec(authorization);
+  if (match) return match[1];
+  return parseCookie(request, name);
+}
 function parseCookie(request, name) {
   const raw = request.headers.get("Cookie") || "";
   for (const part of raw.split(";")) {
@@ -389,12 +395,12 @@ async function guardianOtpVerify(request, env, headers) {
       .bind(challengeId, codeHash, nowText).run();
     return error("کد تأیید معتبر نیست یا منقضی شده است.", 400, headers);
   }
-  return json({ ok: true, authenticated: true }, 200,
+  return json({ ok: true, authenticated: true, sessionToken }, 200,
     { ...headers, "set-cookie": guardianCookie(sessionToken, GUARDIAN_SESSION_TTL_MS / 1000) });
 }
 
 async function guardianIdentity(request, env) {
-  const token = parseCookie(request, GUARDIAN_COOKIE_NAME);
+  const token = bearerOrCookieToken(request, GUARDIAN_COOKIE_NAME);
   if (!token) return null;
   const sessionHash = await sha256(token);
   const now = nowIso();
@@ -1098,7 +1104,7 @@ export default {
         if (!allowedOrigin(request, env)) return new Response(null, { status: 403 });
         return new Response(null, { status: 204, headers: { ...headers,
           "access-control-allow-methods": "GET,POST,OPTIONS",
-          "access-control-allow-headers": "Content-Type",
+          "access-control-allow-headers": "Content-Type, Authorization",
           "access-control-max-age": "600" } });
       }
       if (url.pathname === "/api/public-key" && request.method === "GET") {
