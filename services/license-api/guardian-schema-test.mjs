@@ -24,15 +24,26 @@ const migration = readFileSync(new URL("./migrations/0006_guardian_accounts_and_
 db.exec(migration);
 const sessionsMigration = readFileSync(new URL("./migrations/0007_guardian_sessions.sql", import.meta.url), "utf8");
 db.exec(sessionsMigration);
+const invitationMigration = readFileSync(new URL("./migrations/0008_guardian_student_invitations.sql", import.meta.url), "utf8");
+db.exec(invitationMigration);
 
 const tables = db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(row => row.name);
-for (const name of ["guardian_accounts", "guardian_contacts", "guardian_student_links", "otp_challenges", "guardian_sessions"]) {
+for (const name of ["guardian_accounts", "guardian_contacts", "guardian_student_links", "otp_challenges", "guardian_sessions", "guardian_student_invitations"]) {
   assert.ok(tables.includes(name), `Missing table: ${name}`);
 }
 assert.equal(db.prepare("SELECT version FROM schema_migrations WHERE version=6").get()?.version, 6);
 assert.equal(db.prepare("SELECT version FROM schema_migrations WHERE version=7").get()?.version, 7);
+assert.equal(db.prepare("SELECT version FROM schema_migrations WHERE version=8").get()?.version, 8);
 assert.equal(db.prepare("SELECT full_name FROM student_accounts WHERE student_id='student-existing'").get()?.full_name, "Student Existing");
 assert.equal(db.prepare("SELECT student_id FROM licenses WHERE license_id='license-existing'").get()?.student_id, "student-existing");
+
+const invitationTokenHash = "sha256-test-token-hash";
+db.prepare("INSERT INTO guardian_student_invitations (invitation_id, student_id, token_hash, created_by, created_at, expires_at) VALUES (?, ?, ?, 'admin', ?, ?)")
+  .run("invitation-one-time", "student-existing", invitationTokenHash, "2026-11-29T00:00:00.000Z", "2026-11-30T00:00:00.000Z");
+assert.equal(db.prepare("SELECT token_hash FROM guardian_student_invitations WHERE invitation_id='invitation-one-time'").get()?.token_hash, invitationTokenHash);
+assert.throws(() => db.prepare("INSERT INTO guardian_student_invitations (invitation_id, student_id, token_hash, created_by, created_at, expires_at) VALUES (?, ?, ?, 'admin', ?, ?)")
+  .run("invitation-duplicate-token", "student-existing", invitationTokenHash, "2026-11-29T00:00:00.000Z", "2026-11-30T00:00:00.000Z"), /UNIQUE constraint failed/);
+
 
 const now = "2026-11-29T00:00:00.000Z";
 db.prepare("INSERT INTO guardian_accounts VALUES (?, ?, 'active', ?, ?)").run("guardian-a", "Guardian A", now, now);
