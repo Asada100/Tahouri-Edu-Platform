@@ -68,8 +68,27 @@ check(midTurnOk===true&&engine.firstCard===engine.cards.find(card=>card.id==="a1
 engine.flipCard("a2");
 check(engine.matchedPairs===1&&engine.firstCard===null&&engine.secondCard===null,"Memory resumes and completes an in-progress pair","selecting the matching second card completes the pair and returns the engine to a stable turn state");
 
+// 5. A transient two-card mismatch is normalized to a playable stable turn.
+reset();seed();
+engine.cards[0].flipped=true;engine.cards[1].flipped=false;engine.cards[2].flipped=true;
+engine.firstCard=engine.cards[0];engine.secondCard=engine.cards[2];engine.lockBoard=true;
+const transient=manager.snapshot(activity);
+check(transient.firstCardId==="a1"&&transient.secondCardId==="b1"&&transient.lockBoard===true,
+"Memory snapshot records transient two-card identity","both pending card IDs and the board lock are persisted for diagnosis");
+reset();
+const transientSession={version:manager.VERSION,schemaVersion:manager.SCHEMA_VERSION,id:"memory-resume-session",profileId:"memory-resume-student",activityId:activity.id,activityType:"MemoryEngine",status:"resumable",startedAt:1,updatedAt:1,engineState:transient};
+if(!SaveManager.save(key,transientSession))throw Error("transient seed failed");
+reset();const transientOk=await manager.resume(activity.id);
+check(transientOk===true&&engine.firstCard===null&&engine.secondCard===null&&engine.lockBoard===false&&engine.cards.filter(card=>card.flipped&&!card.matched).length===0,
+"Memory transient mismatch resumes unlocked and face-down","both unmatched cards are normalized; no orphan pointers or board lock remain");
+const freshCard=document.querySelector('.memoryCard[data-id="a2"]');
+if(!freshCard)throw Error("fresh card button missing after transient resume");
+freshCard.click();
+check(engine.firstCard===engine.cards.find(card=>card.id==="a2")&&engine.firstCard.flipped===true&&engine.lockBoard===false,
+"Memory accepts a fresh selection after transient resume","a real MemoryScreen click starts a new turn in the restored MemoryEngine");
+
 SaveManager.remove(key);
-document.querySelector("#summary").textContent="PASS — "+report.length+"/7 Memory runtime assertions; first-card resume gap fixed";
+document.querySelector("#summary").textContent="PASS — "+report.length+"/10 Memory runtime assertions; one-card and transient-turn resume verified";
 window.__memoryResumeDiagnostic={total:report.length,passed:report.length,knownGaps:0,results:report};
 }catch(error){
 document.querySelector("#summary").textContent="FAIL — "+error.message;
