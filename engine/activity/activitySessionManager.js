@@ -237,6 +237,9 @@ const ActivitySessionManager = {
                 moves: Number(engine.moves || 0),
                 totalPairs: Number(engine.totalPairs || 0),
                 finished: !!engine.finished,
+                finishPending: !!engine.finishPending,
+                finishDueAt: engine.finishDueAt === null || engine.finishDueAt === undefined
+                    ? null : Number(engine.finishDueAt),
                 score: Number(typeof ScoreManager !== "undefined" ? ScoreManager.score || 0 : 0),
                 correct: Number(typeof ScoreManager !== "undefined" ? ScoreManager.correct || 0 : 0),
                 wrong: Number(typeof ScoreManager !== "undefined" ? ScoreManager.wrong || 0 : 0)
@@ -1018,6 +1021,11 @@ const ActivitySessionManager = {
             try { EventManager.emit("activityResumed", candidate); }
             catch (error) { console.error("Activity resume event delivery failed after commit", error); }
 
+            if ((candidate.activityType === "MemoryEngine" || candidate.activityType === "memory") &&
+                engine.finishPending && typeof engine.scheduleFinish === "function") {
+                engine.scheduleFinish();
+            }
+
             console.log("ActivitySessionManager: Transactional session restored", {
                 activityId: candidate.activityId,
                 activityType: candidate.activityType
@@ -1188,7 +1196,8 @@ const ActivitySessionManager = {
 
             const engineFields = [
                 "activity", "cards", "firstCard", "secondCard", "lockBoard",
-                "matchedPairs", "moves", "totalPairs", "finished"
+                "matchedPairs", "moves", "totalPairs", "finished",
+                "finishTimer", "finishPending", "finishDueAt"
             ];
             const previousEngineState = {};
             engineFields.forEach(key => { previousEngineState[key] = engine[key]; });
@@ -1208,13 +1217,26 @@ const ActivitySessionManager = {
                 engine.firstCard = null;
                 engine.secondCard = null;
                 engine.lockBoard = false;
+                engine.finishTimer = null;
+                engine.finishPending = data.finishPending === true &&
+                    Number(data.matchedPairs) === Number(data.totalPairs) &&
+                    Number(data.totalPairs) > 0;
+                engine.finishDueAt = engine.finishPending && Number.isFinite(Number(data.finishDueAt))
+                    ? Number(data.finishDueAt) : null;
 
                 // A stable one-card turn is resumable: reconnect the live card
                 // reference from its serialized ID rather than persisting an object pointer.
                 // Older snapshots without firstCardId are normalized so they cannot leave
                 // an orphaned face-up card that the engine cannot recognize.
-                const hasPendingSecondCard = data.lockBoard === true || data.secondCardId !== null && data.secondCardId !== undefined;
-                if (hasPendingSecondCard) {
+                const hasPendingFinish = engine.finishPending;
+                const hasPendingSecondCard = !hasPendingFinish &&
+                    (data.lockBoard === true || data.secondCardId !== null && data.secondCardId !== undefined);
+                if (hasPendingFinish) {
+                    engine.cards.forEach(card => {
+                        if (!card.matched) throw new Error("Pending Memory finish contains an unmatched card");
+                    });
+                    engine.lockBoard = true;
+                } else if (hasPendingSecondCard) {
                     engine.cards.forEach(card => {
                         if (card.flipped && !card.matched) card.flipped = false;
                     });
@@ -1233,7 +1255,8 @@ const ActivitySessionManager = {
                 engine.matchedPairs = Number(data.matchedPairs || 0);
                 engine.moves = Number(data.moves || 0);
                 engine.totalPairs = Number(data.totalPairs || 0);
-                engine.finished = false;
+                engine.finished = data.finished === true && !engine.finishPending;
+                if (engine.finishPending) engine.lockBoard = true;
 
                 if (typeof ScoreManager !== "undefined") {
                     ScoreManager.score = Number(data.score || 0);
