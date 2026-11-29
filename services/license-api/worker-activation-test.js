@@ -79,8 +79,96 @@ async function main() {
     const env = {
         DB: D1, LICENSE_PRIVATE_KEY_PEM: privatePem, LICENSE_PUBLIC_KEY_PEM: publicPem,
         ADMIN_PASSWORD: "worker-test-admin-password-strong",
-        ADMIN_ORIGIN: "https://asada100.github.io", APP_ORIGIN: "https://asada100.github.io"
+        ADMIN_ORIGIN: "https://asada100.github.io", APP_ORIGIN: "https://asada100.github.io",
+        GUARDIAN_OTP_TEST_MODE: "true",
+        GUARDIAN_OTP_HMAC_SECRET: "worker-test-guardian-otp-hmac-secret-at-least-32-bytes"
     };
+
+
+    // Guardian OTP is available only through the explicit non-production test delivery adapter.
+    const accountsBeforeDisabledDelivery = Number(db.prepare("SELECT COUNT(*) AS n FROM guardian_accounts").get().n);
+    const disabledDeliveryEnv = { ...env, GUARDIAN_OTP_TEST_MODE: "false" };
+    const disabledDelivery = await request(worker, disabledDeliveryEnv, "/api/guardians/otp/request", "POST", {
+        fullName: "No Delivery", mobile: "09129990000"
+    });
+    assert.equal(disabledDelivery.status, 503, "Real SMS delivery must remain disabled until a provider is configured.");
+    assert.equal(Number(db.prepare("SELECT COUNT(*) AS n FROM guardian_accounts").get().n), accountsBeforeDisabledDelivery,
+        "A request without a delivery provider must not create a guardian account.");
+
+    const guardianStart = await request(worker, env, "/api/guardians/otp/request", "POST", {
+        fullName: "Guardian OTP Test", mobile: "09121112233"
+    }, "https://asada100.github.io", "203.0.113.61");
+    assert.equal(guardianStart.status, 202, "Test-mode guardian OTP request must be accepted.");
+    const guardianStartBody = await guardianStart.json();
+    assert.equal(guardianStartBody.ok, true);
+    assert.equal(guardianStartBody.expiresInSeconds, 120);
+    assert.match(guardianStartBody.challengeId, /^otp_/);
+    assert.match(guardianStartBody.testCode, /^\\d{6}$/);
+    const guardianChallenge = db.prepare("SELECT purpose, code_hash, expires_at, failed_attempts, delivery_provider FROM otp_challenges WHERE challenge_id = ?")
+        .get(guardianStartBody.challengeId);
+    assert.equal(guardianChallenge.purpose, "registration");
+    assert.equal(guardianChallenge.delivery_provider, "test");
+    assert.equal(guardianChallenge.failed_attempts, 0);
+    assert.notEqual(guardianChallenge.code_hash, guardianStartBody.testCode,
+        "The database must store only an HMAC, never the raw OTP.");
+    assert.ok(Date.parse(guardianChallenge.expires_at) - Date.now() <= 120000);
+
+    const wrongGuardianCode = String((Number(guardianStartBody.testCode) + 1) % 1000000).padStart(6, "0");
+    const wrongGuardianVerify = await request(worker, env, "/api/guardians/otp/verify", "POST", {
+        challengeId: guardianStartBody.challengeId, code: wrongGuardianCode
+    }, "https://asada100.github.io", "203.0.113.62");
+    assert.equal(wrongGuardianVerify.status, 400);
+    assert.equal(Number(db.prepare("SELECT failed_attempts FROM otp_challenges WHERE challenge_id = ?")
+        .get(guardianStartBody.challengeId).failed_attempts), 1,
+        "An incorrect OTP must increment the bounded failed-attempt counter.");
+
+    const guardianVerify = await request(worker, env, "/api/guardians/otp/verify", "POST", {
+        challengeId: guardianStartBody.challengeId, code: guardianStartBody.testCode
+    }, "https://asada100.github.io", "203.0.113.63");
+    assert.equal(guardianVerify.status, 200, "A correct unexpired OTP must authenticate the guardian.");
+    const guardianCookie = guardianVerify.headers.get("set-cookie") || "";
+    assert.match(guardianCookie, /^tahouri_guardian_session=/);
+    assert.match(guardianCookie, /HttpOnly/);
+    assert.match(guardianCookie, /Secure/);
+    const guardianSessionToken = guardianCookie.match(/^tahouri_guardian_session=([^;]+)/)?.[1];
+    assert(guardianSessionToken);
+    assert.equal(db.prepare("SELECT consumed_at FROM otp_challenges WHERE challenge_id = ?")
+        .get(guardianStartBody.challengeId).consumed_at !== null, true,
+        "A successful OTP must be consumed exactly once.");
+    assert.equal(db.prepare("SELECT status FROM guardian_contacts WHERE normalized_value = '+989121112233'")
+        .get().status, "verified");
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM guardian_sessions WHERE session_hash = ?")
+        .get(await sha256(guardianSessionToken)).n, 1,
+        "Only a hash of the guardian session token may be stored.");
+
+    const guardianSessionResponse = await worker.fetch(new Request("https://api.example.test/api/guardians/session", {
+        method: "GET", headers: { cookie: "tahouri_guardian_session=" + guardianSessionToken,
+            origin: env.APP_ORIGIN, "cf-connecting-ip": "203.0.113.64" }
+    }), env);
+    assert.equal(guardianSessionResponse.status, 200);
+    assert.deepEqual(await guardianSessionResponse.json(), {
+        ok: true, authenticated: true, guardian: { fullName: "Guardian OTP Test" }
+    });
+
+    const guardianSignInStart = await request(worker, env, "/api/guardians/otp/request", "POST", {
+        fullName: "Name Must Not Be Disclosed", mobile: "+989121112233"
+    }, "https://asada100.github.io", "203.0.113.65");
+    assert.equal(guardianSignInStart.status, 202);
+    const guardianSignInBody = await guardianSignInStart.json();
+    assert.deepEqual(Object.keys(guardianSignInBody).sort(), Object.keys(guardianStartBody).sort(),
+        "New registration and existing-account sign-in must return the same response shape.");
+    assert.equal(db.prepare("SELECT purpose FROM otp_challenges WHERE challenge_id = ?")
+        .get(guardianSignInBody.challengeId).purpose, "sign_in");
+    assert.equal(Number(db.prepare("SELECT COUNT(*) AS n FROM guardian_accounts").get().n), accountsBeforeDisabledDelivery + 1,
+        "A sign-in request for a verified contact must not create a duplicate guardian account.");
+
+    const guardianLogout = await worker.fetch(new Request("https://api.example.test/api/guardians/logout", {
+        method: "POST", headers: { cookie: "tahouri_guardian_session=" + guardianSessionToken,
+            origin: env.APP_ORIGIN, "content-type": "application/json" }
+    }), env);
+    assert.equal(guardianLogout.status, 200);
+    assert.ok(db.prepare("SELECT revoked_at FROM guardian_sessions WHERE session_hash = ?")
+        .get(await sha256(guardianSessionToken)).revoked_at);
 
     const adminPage = await worker.fetch(new Request("https://api.example.test/admin"), env);
     assert.equal(adminPage.status, 200, "Cloudflare admin page must remain reachable.");
