@@ -36,6 +36,27 @@ const MemoryEngine = {
 
     finished: false,
 
+    finishTimer: null,
+    finishPending: false,
+    finishDueAt: null,
+
+    cancelFinish: function() {
+        if (this.finishTimer !== null) clearTimeout(this.finishTimer);
+        this.finishTimer = null;
+        this.finishPending = false;
+        this.finishDueAt = null;
+    },
+
+    scheduleFinish: function() {
+        if (this.finished || !this.finishPending) return false;
+        if (this.finishTimer !== null) clearTimeout(this.finishTimer);
+        const remaining = Math.max(0, Number(this.finishDueAt || Date.now()) - Date.now());
+        this.finishTimer = setTimeout(() => {
+            this.finishTimer = null;
+            if (!this.finished && this.finishPending) this.finish();
+        }, remaining);
+        return true;
+    },
 
     // =====================================
     // START
@@ -48,6 +69,7 @@ const MemoryEngine = {
         );
 
 
+        this.cancelFinish();
         this.activity =
             activity;
 
@@ -432,14 +454,9 @@ const MemoryEngine = {
                 this.totalPairs
             ) {
 
-                setTimeout(
-                    function() {
-
-                        MemoryEngine.finish();
-
-                    },
-                    800
-                );
+                this.finishPending = true;
+                this.finishDueAt = Date.now() + 800;
+                this.scheduleFinish();
 
             }
 
@@ -579,8 +596,9 @@ const MemoryEngine = {
         }
 
 
-        this.finished =
-            true;
+        if (this.finished) return;
+        this.cancelFinish();
+        this.finished = true;
 
 
         this.lockBoard =
