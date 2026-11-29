@@ -46,6 +46,9 @@ jobs:
       - name: Release artifact check
         run: npm run release-check
 
+      - name: Admin panel JavaScript syntax check
+        run: node --check admin/admin.js
+
       - name: Security test
         run: npm run security-test
 
