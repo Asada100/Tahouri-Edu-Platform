@@ -85,6 +85,50 @@ async function main() {
     };
 
 
+    // The Kavenegar adapter is exercised with a mocked HTTP response; no real SMS is sent.
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = async (url, options) => {
+        assert.match(String(url), /api\\.kavenegar\\.com\\/v1\\/mock-api-key\\/verify\\/lookup\\.json/);
+        assert.equal(options.method, "GET");
+        const parsed = new URL(String(url));
+        assert.equal(parsed.searchParams.get("receptor"), "09120001111");
+        assert.equal(parsed.searchParams.get("template"), "tahouri_test");
+        assert.match(parsed.searchParams.get("token"), /^\\d{6}$/);
+        return new Response(JSON.stringify({
+            return: { status: 200, message: "تایید شد" },
+            entries: { messageid: 987654321, status: 1, statustext: "در صف ارسال" }
+        }), { status: 200, headers: { "content-type": "application/json" } });
+    };
+    try {
+        const providerEnv = {
+            ...env, GUARDIAN_OTP_TEST_MODE: "false", GUARDIAN_OTP_PROVIDER: "kavenegar",
+            KAVENEGAR_API_KEY: "mock-api-key", KAVENEGAR_OTP_TEMPLATE: "tahouri_test"
+        };
+        const providerStart = await request(worker, providerEnv, "/api/guardians/otp/request", "POST", {
+            fullName: "Mock Provider Guardian", mobile: "09120001111"
+        }, "https://asada100.github.io", "203.0.113.70");
+        assert.equal(providerStart.status, 202, "Mocked Kavenegar acceptance must return HTTP 202.");
+        const providerBody = await providerStart.json();
+        const providerRecord = db.prepare("SELECT delivery_provider, delivery_reference, code_hash FROM otp_challenges WHERE challenge_id = ?")
+            .get(providerBody.challengeId);
+        assert.equal(providerRecord.delivery_provider, "kavenegar");
+        assert.equal(providerRecord.delivery_reference, "987654321");
+        assert.notEqual(providerRecord.code_hash, providerBody.testCode);
+
+        globalThis.fetch = async () => new Response(JSON.stringify({
+            return: { status: 401, message: "invalid key" }
+        }), { status: 200, headers: { "content-type": "application/json" } });
+        const rejectedStart = await request(worker, providerEnv, "/api/guardians/otp/request", "POST", {
+            fullName: "Rejected Provider Guardian", mobile: "09120002222"
+        }, "https://asada100.github.io", "203.0.113.71");
+        assert.equal(rejectedStart.status, 503, "Provider rejection must fail closed.");
+        const failedRecord = db.prepare("SELECT delivery_provider, expires_at FROM otp_challenges WHERE contact_id = (SELECT contact_id FROM guardian_contacts WHERE normalized_value = '+989120002222') ORDER BY created_at DESC LIMIT 1").get();
+        assert.equal(failedRecord.delivery_provider, "kavenegar_failed");
+        assert.ok(Date.parse(failedRecord.expires_at) <= Date.now(), "Failed delivery challenge must expire immediately.");
+    } finally {
+        globalThis.fetch = originalFetch;
+    }
+
     // Guardian OTP is available only through the explicit non-production test delivery adapter.
     const accountsBeforeDisabledDelivery = Number(db.prepare("SELECT COUNT(*) AS n FROM guardian_accounts").get().n);
     const disabledDeliveryEnv = { ...env, GUARDIAN_OTP_TEST_MODE: "false" };
