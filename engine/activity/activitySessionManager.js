@@ -230,6 +230,9 @@ const ActivitySessionManager = {
                 kind: "memory",
                 activity: engine.activity || activity,
                 cards: Array.isArray(engine.cards) ? JSON.parse(JSON.stringify(engine.cards)) : [],
+                firstCardId: engine.firstCard && engine.firstCard.id !== undefined ? engine.firstCard.id : null,
+                secondCardId: engine.secondCard && engine.secondCard.id !== undefined ? engine.secondCard.id : null,
+                lockBoard: !!engine.lockBoard,
                 matchedPairs: Number(engine.matchedPairs || 0),
                 moves: Number(engine.moves || 0),
                 totalPairs: Number(engine.totalPairs || 0),
@@ -1205,6 +1208,28 @@ const ActivitySessionManager = {
                 engine.firstCard = null;
                 engine.secondCard = null;
                 engine.lockBoard = false;
+
+                // A stable one-card turn is resumable: reconnect the live card
+                // reference from its serialized ID rather than persisting an object pointer.
+                // Older snapshots without firstCardId are normalized so they cannot leave
+                // an orphaned face-up card that the engine cannot recognize.
+                const hasPendingSecondCard = data.lockBoard === true || data.secondCardId !== null && data.secondCardId !== undefined;
+                if (hasPendingSecondCard) {
+                    engine.cards.forEach(card => {
+                        if (card.flipped && !card.matched) card.flipped = false;
+                    });
+                } else if (data.firstCardId !== null && data.firstCardId !== undefined) {
+                    engine.firstCard = engine.cards.find(card => String(card.id) === String(data.firstCardId)) || null;
+                    if (!engine.firstCard || !engine.firstCard.flipped || engine.firstCard.matched) {
+                        rollback();
+                        return false;
+                    }
+                } else {
+                    engine.cards.forEach(card => {
+                        if (card.flipped && !card.matched) card.flipped = false;
+                    });
+                }
+
                 engine.matchedPairs = Number(data.matchedPairs || 0);
                 engine.moves = Number(data.moves || 0);
                 engine.totalPairs = Number(data.totalPairs || 0);
