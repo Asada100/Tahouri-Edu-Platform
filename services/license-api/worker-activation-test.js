@@ -8,7 +8,7 @@ const crypto = require("node:crypto");
 const { DatabaseSync } = require("node:sqlite");
 
 const db = new DatabaseSync(":memory:");
-for (const file of ["migrations/0001_initial_schema.sql", "migrations/0002_admin_login_attempts.sql", "migrations/0003_activation_integrity_indexes.sql", "migrations/0004_student_accounts.sql", "migrations/0005_student_activation_status.sql", "migrations/0006_guardian_accounts_and_otp.sql", "migrations/0007_guardian_sessions.sql"]) {
+for (const file of ["migrations/0001_initial_schema.sql", "migrations/0002_admin_login_attempts.sql", "migrations/0003_activation_integrity_indexes.sql", "migrations/0004_student_accounts.sql", "migrations/0005_student_activation_status.sql", "migrations/0006_guardian_accounts_and_otp.sql", "migrations/0007_guardian_sessions.sql", "migrations/0008_guardian_student_invitations.sql"]) {
     db.exec(fs.readFileSync(path.join(__dirname, file), "utf8"));
 }
 
@@ -64,7 +64,7 @@ async function request(worker, env, pathName, method, body, origin = "https://as
 
 async function main() {
     const migrations = db.prepare("SELECT MAX(version) AS version FROM schema_migrations").get();
-    assert.equal(Number(migrations.version), 7, "D1 migrations must create the version-7 guardian session schema.");
+    assert.equal(Number(migrations.version), 8, "D1 migrations must create the version-8 guardian invitation schema.");
 
     const pair = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
     const privatePem = pair.privateKey.export({ type: "pkcs8", format: "pem" });
@@ -169,6 +169,93 @@ async function main() {
     assert.equal(guardianLogout.status, 200);
     assert.ok(db.prepare("SELECT revoked_at FROM guardian_sessions WHERE session_hash = ?")
         .get(await sha256(guardianSessionToken)).revoked_at);
+
+
+    // A guardian link can be created only with a one-time invitation issued by an authenticated admin.
+    const linkedStudentId = "student-guardian-link-test";
+    const linkedStudentName = "دانش‌آموز آزمون اتصال";
+    const linkNow = new Date().toISOString();
+    db.prepare("INSERT INTO student_accounts (student_id, full_name, grade_id, status, activation_status, created_at, updated_at) VALUES (?, ?, 'grade6', 'active', 'inactive', ?, ?)")
+        .run(linkedStudentId, linkedStudentName, linkNow, linkNow);
+
+    const adminSessionToken = "a".repeat(64);
+    await db.prepare("INSERT INTO admin_sessions (session_hash, expires_at) VALUES (?, ?)").run(
+        await sha256(adminSessionToken), Date.now() + 3600000
+    );
+    const invitationResponse = await worker.fetch(new Request("https://api.example.test/api/admin/guardians/invitations", {
+        method: "POST",
+        headers: { cookie: "tahouri_admin_session=" + adminSessionToken, origin: env.ADMIN_ORIGIN,
+            "content-type": "application/json" },
+        body: JSON.stringify({ studentId: linkedStudentId })
+    }), env);
+    assert.equal(invitationResponse.status, 201, "Authenticated admin must be able to issue a student invitation.");
+    const invitationBody = await invitationResponse.json();
+    assert.equal(invitationBody.invitation.studentId, linkedStudentId);
+    assert.match(invitationBody.invitation.token, /^[a-f0-9]{64}$/);
+    assert.equal(Date.parse(invitationBody.invitation.expiresAt) - Date.now() <= 86400000, true);
+    const storedInvitation = db.prepare("SELECT token_hash, consumed_at FROM guardian_student_invitations WHERE invitation_id = ?")
+        .get(invitationBody.invitation.invitationId);
+    assert.equal(storedInvitation.token_hash, await sha256(invitationBody.invitation.token),
+        "Only a digest of the invitation token may be stored.");
+    assert.notEqual(storedInvitation.token_hash, invitationBody.invitation.token);
+
+    const adminInvitationWithoutSession = await worker.fetch(new Request("https://api.example.test/api/admin/guardians/invitations", {
+        method: "POST", headers: { origin: env.ADMIN_ORIGIN, "content-type": "application/json" },
+        body: JSON.stringify({ studentId: linkedStudentId })
+    }), env);
+    assert.equal(adminInvitationWithoutSession.status, 401,
+        "A guardian invitation must never be issued without an authenticated administrator.");
+
+    const unauthenticatedAccept = await request(worker, env, "/api/guardians/invitations/accept", "POST", {
+        invitationToken: invitationBody.invitation.token
+    });
+    assert.equal(unauthenticatedAccept.status, 401,
+        "A student invitation cannot be accepted without a verified guardian session.");
+
+    const guardianAccept = await worker.fetch(new Request("https://api.example.test/api/guardians/invitations/accept", {
+        method: "POST",
+        headers: { cookie: "tahouri_guardian_session=" + guardianSessionToken,
+            origin: env.APP_ORIGIN, "content-type": "application/json" },
+        body: JSON.stringify({ invitationToken: invitationBody.invitation.token })
+    }), env);
+    assert.equal(guardianAccept.status, 200, "A verified guardian must be able to accept a valid invitation.");
+    assert.deepEqual(await guardianAccept.json(), { ok: true, linked: true, studentId: linkedStudentId });
+    assert.equal(db.prepare("SELECT status FROM guardian_student_links WHERE guardian_account_id = (SELECT guardian_account_id FROM guardian_sessions WHERE session_hash = ?) AND student_id = ?")
+        .get(await sha256(guardianSessionToken), linkedStudentId).status, "active");
+    assert.ok(db.prepare("SELECT consumed_at FROM guardian_student_invitations WHERE invitation_id = ?")
+        .get(invitationBody.invitation.invitationId).consumed_at);
+
+    const reusedInvitation = await worker.fetch(new Request("https://api.example.test/api/guardians/invitations/accept", {
+        method: "POST",
+        headers: { cookie: "tahouri_guardian_session=" + guardianSessionToken,
+            origin: env.APP_ORIGIN, "content-type": "application/json" },
+        body: JSON.stringify({ invitationToken: invitationBody.invitation.token })
+    }), env);
+    assert.equal(reusedInvitation.status, 400, "A consumed invitation must not be reusable.");
+
+    const guardianStudents = await worker.fetch(new Request("https://api.example.test/api/guardians/students", {
+        method: "GET", headers: { cookie: "tahouri_guardian_session=" + guardianSessionToken }
+    }), env);
+    assert.equal(guardianStudents.status, 200);
+    const guardianStudentsBody = await guardianStudents.json();
+    assert.equal(guardianStudentsBody.students.length, 1);
+    assert.equal(guardianStudentsBody.students[0].studentId, linkedStudentId);
+    assert.equal(guardianStudentsBody.students[0].fullName, linkedStudentName);
+
+    const expiredToken = "b".repeat(64);
+    const expiredInvitationId = "gsi_expired_test";
+    await db.prepare("INSERT INTO guardian_student_invitations (invitation_id, student_id, token_hash, created_by, created_at, expires_at) VALUES (?, ?, ?, 'admin', ?, ?)")
+        .run(expiredInvitationId, linkedStudentId, await sha256(expiredToken), linkNow,
+            new Date(Date.now() - 1000).toISOString());
+    const expiredAccept = await worker.fetch(new Request("https://api.example.test/api/guardians/invitations/accept", {
+        method: "POST",
+        headers: { cookie: "tahouri_guardian_session=" + guardianSessionToken,
+            origin: env.APP_ORIGIN, "content-type": "application/json" },
+        body: JSON.stringify({ invitationToken: expiredToken })
+    }), env);
+    assert.equal(expiredAccept.status, 400, "An expired invitation must not create a guardian-student link.");
+    assert.equal(db.prepare("SELECT consumed_at FROM guardian_student_invitations WHERE invitation_id = ?")
+        .get(expiredInvitationId).consumed_at, null);
 
     const adminPage = await worker.fetch(new Request("https://api.example.test/admin"), env);
     assert.equal(adminPage.status, 200, "Cloudflare admin page must remain reachable.");
