@@ -305,12 +305,13 @@ try{
  const matchedBefore=engine.matchedPairs.length===1&&engine.matchedLeftIds.includes("l1");
  window.ActivityManager.currentActivity=activity;window.ActivityState.current="playing";document.body.classList.add("activity-playing");
  manager.currentSession=manager.begin(activity);manager.gameplayActive=true;manager.installExitControl();
+ const dashboardBefore=window.Navigation.dashboardOpens;
  const exitOk=manager.exit();
  const saved=JSON.parse(window.SaveManager.readRaw(key).value);
  check(exitOk===true&&matchedBefore&&saved.status==="resumable"&&saved.engineState.kind==="matching"&&
  saved.engineState.state.matchedPairs.length===1&&saved.engineState.state.moves===1&&
  window.ActivityManager.currentActivity===null&&window.ActivityState.current==="idle"&&
- window.Navigation.dashboardOpens===1,
+ window.Navigation.dashboardOpens===dashboardBefore+1,
  "Matching exit persists partial matching progress",
  "one completed relation and move count survive exit in the profile-scoped resumable snapshot");
  const resumed=await manager.resume(activity.id);
