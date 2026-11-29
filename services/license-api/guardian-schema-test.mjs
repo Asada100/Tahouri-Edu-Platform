@@ -20,14 +20,14 @@ db.exec(`
   INSERT INTO licenses VALUES ('license-existing', 'student-existing');
 `);
 
-const migration = readFileSync(new URL("./migrations/0015_guardian_accounts_and_otp.sql", import.meta.url), "utf8");
+const migration = readFileSync(new URL("./migrations/0006_guardian_accounts_and_otp.sql", import.meta.url), "utf8");
 db.exec(migration);
 
 const tables = db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(row => row.name);
 for (const name of ["guardian_accounts", "guardian_contacts", "guardian_student_links", "otp_challenges"]) {
   assert.ok(tables.includes(name), `Missing table: ${name}`);
 }
-assert.equal(db.prepare("SELECT version FROM schema_migrations WHERE version=15").get()?.version, 15);
+assert.equal(db.prepare("SELECT version FROM schema_migrations WHERE version=6").get()?.version, 15);
 assert.equal(db.prepare("SELECT full_name FROM student_accounts WHERE student_id='student-existing'").get()?.full_name, "Student Existing");
 assert.equal(db.prepare("SELECT student_id FROM licenses WHERE license_id='license-existing'").get()?.student_id, "student-existing");
 
