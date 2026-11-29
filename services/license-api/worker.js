@@ -385,6 +385,27 @@ async function createGuardianInvitation(request, env, headers) {
   return json({ ok: true, invitation: { invitationId, studentId, studentName: student.fullName, token, expiresAt } }, 201, headers);
 }
 
+async function revokeGuardianInvitation(request, env, headers) {
+  const body = await bodyJson(request);
+  const invitationId = bounded(body.invitationId, 128, "invitationId");
+  const now = nowIso();
+  const results = await env.DB.batch([
+    env.DB.prepare("UPDATE guardian_student_invitations SET revoked_at = ? WHERE invitation_id = ? AND consumed_at IS NULL AND revoked_at IS NULL AND expires_at > ?")
+      .bind(now, invitationId, now),
+    env.DB.prepare("INSERT INTO audit_log (event_type, actor, license_id, code_hash, created_at, metadata_json) SELECT 'guardian.invitation.revoked', 'admin', NULL, NULL, ?, ? WHERE EXISTS (SELECT 1 FROM guardian_student_invitations WHERE invitation_id = ? AND revoked_at = ?)")
+      .bind(now, JSON.stringify({ invitationId }), invitationId, now)
+  ]);
+  if (Number(results?.[0]?.meta?.changes || 0) !== 1 || Number(results?.[1]?.meta?.changes || 0) !== 1)
+    return error("دعوت‌نامه پیدا نشد یا قابل لغو نیست.", 404, headers);
+  return json({ ok: true, revoked: true, invitationId }, 200, headers);
+}
+async function listGuardianInvitations(env, headers) {
+  const rows = await env.DB.prepare(
+    "SELECT i.invitation_id AS invitationId, i.student_id AS studentId, s.full_name AS studentName, i.created_at AS createdAt, i.expires_at AS expiresAt, i.consumed_at AS consumedAt, i.revoked_at AS revokedAt FROM guardian_student_invitations i JOIN student_accounts s ON s.student_id = i.student_id ORDER BY i.created_at DESC LIMIT 200"
+  ).all();
+  return json({ ok: true, invitations: rows.results || [] }, 200, headers);
+}
+
 async function guardianSession(request, env, headers) {
   const token = parseCookie(request, GUARDIAN_COOKIE_NAME);
   if (!token) return json({ ok: false, authenticated: false }, 401, headers);
@@ -700,8 +721,12 @@ async function adminRoute(request, env, url, headers) {
     return json({ ok: true, revokedSessions }, 200, { ...headers, "set-cookie": cookieHeader("", 0) });
   }
 
+  if (path === "/api/admin/guardians/invitations" && request.method === "GET")
+    return await listGuardianInvitations(env, headers);
   if (path === "/api/admin/guardians/invitations" && request.method === "POST")
     return await createGuardianInvitation(request, env, headers);
+  if (path === "/api/admin/guardians/invitations/revoke" && request.method === "POST")
+    return await revokeGuardianInvitation(request, env, headers);
   if (path === "/api/metrics" && request.method === "GET") {
     const [activations, activationAttempts, licenseRevocations, activeLicenses, activeStudents] = await Promise.all([
       env.DB.prepare("SELECT COUNT(*) AS count FROM audit_log WHERE event_type IN ('license.activated', 'license.renewal_reserved')").first(),
