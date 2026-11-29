@@ -221,6 +221,14 @@ const Screen = {
 
                     </button>
 
+                    <button
+                        id="guardianBtn"
+                        type="button">
+
+                        👨‍👩‍👧‍👦 ورود والدین
+
+                    </button>
+
 
                     <button
                         id="dashboardBtn"
@@ -334,6 +342,13 @@ const Screen = {
 
         }
 
+
+        const guardianButton = document.getElementById("guardianBtn");
+        if (guardianButton) {
+            guardianButton.onclick = function () {
+                if (typeof GuardianScreen !== "undefined") GuardianScreen.show();
+            };
+        }
 
         // =====================================
         // DASHBOARD

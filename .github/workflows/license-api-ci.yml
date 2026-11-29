@@ -10,6 +10,9 @@ on:
       - "engine/core/tahouriEntitlementStore.js"
       - "engine/core/tahouriEntitlementVerifier.js"
       - "engine/core/tahouriServiceConfig.js"
+      - "engine/core/guardianClient.js"
+      - "engine/ui/guardianScreen.js"
+      - "engine/ui/screen.js"
       - "index.html"
       - ".github/workflows/license-api-ci.yml"
   pull_request:
@@ -21,6 +24,9 @@ on:
       - "index.html"
       - "engine/core/tahouriEntitlementVerifier.js"
       - "engine/core/tahouriServiceConfig.js"
+      - "engine/core/guardianClient.js"
+      - "engine/ui/guardianScreen.js"
+      - "engine/ui/screen.js"
       - ".github/workflows/license-api-ci.yml"
 
 permissions:
@@ -104,5 +110,17 @@ jobs:
 
       - name: Guardian account schema regression test
         run: npm run guardian-schema-test
+
+      - name: Guardian portal JavaScript syntax checks
+        run: |
+          node --check ../../engine/core/guardianClient.js
+          node --check ../../engine/ui/guardianScreen.js
+          node --check ../../engine/ui/screen.js
+          node --check guardian-client-test.mjs
+
+      - name: Guardian client API contract and session test
+        run: npm run guardian-client-test
+      - name: Guardian portal browser flow and DOM safety test
+        run: npm run guardian-screen-browser-test
       - name: Backup and recovery verification
         run: npm run backup-recovery-test

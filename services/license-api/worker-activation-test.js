@@ -239,6 +239,61 @@ async function main() {
         "SELECT COUNT(*) AS n FROM guardian_accounts WHERE guardian_account_id IN (SELECT guardian_account_id FROM guardian_contacts WHERE normalized_value = '+989120004567')"
     ).get().n), 1, "A losing concurrent registration must not leave an orphan guardian account.");
 
+    // Production must never expose testCode, even if the test-mode flag is accidentally enabled.
+    // A mocked provider keeps this test offline and guarantees that no real SMS is sent.
+    const productionOtpEnv = {
+        ...env,
+        SERVICE_ENVIRONMENT: "production",
+        GUARDIAN_OTP_TEST_MODE: "true",
+        GUARDIAN_OTP_PRODUCTION_ENABLED: "true",
+        GUARDIAN_OTP_PROVIDER: "kavenegar",
+        KAVENEGAR_API_KEY: "mock-production-api-key",
+        KAVENEGAR_OTP_TEMPLATE: "tahouri_production_test"
+    };
+    const preflight = await worker.fetch(new Request("https://api.example.test/api/guardians/students", {
+        method: "OPTIONS",
+        headers: {
+            origin: "https://asada100.github.io",
+            "access-control-request-method": "GET",
+            "access-control-request-headers": "authorization,content-type"
+        }
+    }), productionOtpEnv);
+    assert.equal(preflight.status, 204, "Pages origin must pass the Authorization CORS preflight.");
+    assert.equal(preflight.headers.get("access-control-allow-origin"), "https://asada100.github.io");
+    assert.match(preflight.headers.get("access-control-allow-headers") || "", /Authorization/i);
+    assert.match(preflight.headers.get("access-control-allow-headers") || "", /Content-Type/i);
+
+    const savedFetchForProductionOtp = globalThis.fetch;
+    globalThis.fetch = async (url, options) => {
+        assert.equal(String(url), "https://api.kavenegar.com/v1/mock-production-api-key/verify/lookup.json");
+        const form = new URLSearchParams(options.body);
+        assert.equal(form.get("receptor"), "09120009998");
+        assert.equal(form.get("template"), "tahouri_production_test");
+        assert.match(form.get("token"), /^\d{6}$/);
+        return new Response(JSON.stringify({
+            return: { status: 200, message: "accepted" },
+            entries: { messageid: 987654322, status: 1, statustext: "queued" }
+        }), { status: 200, headers: { "content-type": "application/json" } });
+    };
+    try {
+        const productionOtpResponse = await request(worker, productionOtpEnv, "/api/guardians/otp/request", "POST", {
+            fullName: "Production Guard Test", mobile: "09120009998"
+        }, "https://asada100.github.io", "203.0.113.78");
+        assert.equal(productionOtpResponse.status, 202,
+            "Production OTP with a mocked provider should be accepted when explicitly enabled.");
+        const productionOtpBody = await productionOtpResponse.json();
+        assert.equal(productionOtpBody.ok, true);
+        assert.equal(Object.hasOwn(productionOtpBody, "testCode"), false,
+            "Production must never return a test OTP, even when GUARDIAN_OTP_TEST_MODE is accidentally true.");
+        const productionOtpRecord = db.prepare(
+            "SELECT delivery_provider, delivery_reference FROM otp_challenges WHERE challenge_id = ?"
+        ).get(productionOtpBody.challengeId);
+        assert.equal(productionOtpRecord.delivery_provider, "kavenegar");
+        assert.equal(productionOtpRecord.delivery_reference, "987654322");
+    } finally {
+        globalThis.fetch = savedFetchForProductionOtp;
+    }
+
     // Guardian OTP is available only through the explicit non-production test delivery adapter.
     const accountsBeforeDisabledDelivery = Number(db.prepare("SELECT COUNT(*) AS n FROM guardian_accounts").get().n);
     const disabledDeliveryEnv = { ...env, GUARDIAN_OTP_TEST_MODE: "false" };
@@ -1085,6 +1140,87 @@ async function main() {
     });
     assert.equal(repeatActivation.status, 200, "A valid same-grade repeat reservation must succeed.");
     assert.equal((await repeatActivation.json()).renewalStored, true);
+
+    // Worker-level guardian integration: OTP verification, one-time invitation acceptance,
+    // per-guardian student isolation, and session revocation. All records are synthetic/in-memory.
+    async function registerTestGuardian(fullName, mobile, ip) {
+        const start = await request(worker, env, "/api/guardians/otp/request", "POST",
+            { fullName, mobile }, "https://asada100.github.io", ip);
+        assert.equal(start.status, 202, "Synthetic guardian OTP request must succeed.");
+        const challenge = await start.json();
+        assert.match(challenge.testCode || "", /^\d{6}$/);
+        const verified = await request(worker, env, "/api/guardians/otp/verify", "POST",
+            { challengeId: challenge.challengeId, code: challenge.testCode },
+            "https://asada100.github.io", ip);
+        assert.equal(verified.status, 200, "Synthetic guardian OTP verification must succeed.");
+        const session = await verified.json();
+        assert.match(session.sessionToken || "", /^[a-f0-9]{64}$/);
+        return session.sessionToken;
+    }
+    async function guardianApi(pathName, method, body, token) {
+        const headers = {
+            origin: "https://asada100.github.io",
+            "content-type": "application/json",
+            authorization: "Bearer " + token
+        };
+        return worker.fetch(new Request("https://api.example.test" + pathName, {
+            method, headers, body: body === undefined ? undefined : JSON.stringify(body)
+        }), env);
+    }
+
+    const guardianAToken = await registerTestGuardian(
+        "Guardian Isolation A", "09120007891", "203.0.113.181");
+    const guardianBToken = await registerTestGuardian(
+        "Guardian Isolation B", "09120007892", "203.0.113.182");
+    const guardianStudentA = "guardian-isolation-student-a";
+    const guardianStudentB = "guardian-isolation-student-b";
+    const guardianNow = new Date().toISOString();
+    for (const [studentId, fullName] of [
+        [guardianStudentA, "Synthetic Student A"],
+        [guardianStudentB, "Synthetic Student B"]
+    ]) {
+        db.prepare("INSERT INTO student_accounts (student_id, full_name, grade_id, status, created_at, updated_at) VALUES (?, ?, 'grade6', 'active', ?, ?)")
+            .run(studentId, fullName, guardianNow, guardianNow);
+    }
+    async function seedInvitation(studentId) {
+        const token = crypto.randomBytes(32).toString("hex");
+        db.prepare("INSERT INTO guardian_student_invitations (invitation_id, student_id, token_hash, created_by, created_at, expires_at) VALUES (?, ?, ?, 'admin-test', ?, ?)")
+            .run("synthetic-invitation-" + studentId, studentId, await sha256(token),
+                guardianNow, new Date(Date.now() + 60000).toISOString());
+        return token;
+    }
+    const guardianAInvitation = await seedInvitation(guardianStudentA);
+    const guardianBInvitation = await seedInvitation(guardianStudentB);
+
+    const guardianAInitial = await guardianApi("/api/guardians/students", "GET", undefined, guardianAToken);
+    const guardianBInitial = await guardianApi("/api/guardians/students", "GET", undefined, guardianBToken);
+    assert.deepEqual((await guardianAInitial.json()).students, []);
+    assert.deepEqual((await guardianBInitial.json()).students, []);
+
+    const guardianAAccept = await guardianApi("/api/guardians/invitations/accept", "POST",
+        { invitationToken: guardianAInvitation }, guardianAToken);
+    const guardianBAccept = await guardianApi("/api/guardians/invitations/accept", "POST",
+        { invitationToken: guardianBInvitation }, guardianBToken);
+    assert.equal(guardianAAccept.status, 200, "Guardian A must accept only its synthetic invitation.");
+    assert.equal(guardianBAccept.status, 200, "Guardian B must accept only its synthetic invitation.");
+
+    const guardianAStudentsResponse = await guardianApi("/api/guardians/students", "GET", undefined, guardianAToken);
+    const guardianBStudentsResponse = await guardianApi("/api/guardians/students", "GET", undefined, guardianBToken);
+    assert.equal(guardianAStudentsResponse.status, 200);
+    assert.equal(guardianBStudentsResponse.status, 200);
+    const guardianAStudents = (await guardianAStudentsResponse.json()).students;
+    const guardianBStudents = (await guardianBStudentsResponse.json()).students;
+    assert.deepEqual(guardianAStudents.map(student => student.studentId), [guardianStudentA],
+        "Guardian A must never receive Guardian B's linked student.");
+    assert.deepEqual(guardianBStudents.map(student => student.studentId), [guardianStudentB],
+        "Guardian B must never receive Guardian A's linked student.");
+
+    const guardianALogout = await guardianApi("/api/guardians/logout", "POST", {}, guardianAToken);
+    assert.equal(guardianALogout.status, 200);
+    const revokedGuardianSession = await guardianApi("/api/guardians/students", "GET", undefined, guardianAToken);
+    assert.equal(revokedGuardianSession.status, 401, "A logged-out guardian bearer session must be rejected.");
+    const unaffectedGuardianSession = await guardianApi("/api/guardians/students", "GET", undefined, guardianBToken);
+    assert.equal(unaffectedGuardianSession.status, 200, "Revoking one guardian session must not affect another guardian.");
 
     const noKey = { DB: D1, ADMIN_ORIGIN: env.ADMIN_ORIGIN, APP_ORIGIN: env.APP_ORIGIN };
     assert.equal((await request(worker, noKey, "/api/health", "GET")).status, 503);
