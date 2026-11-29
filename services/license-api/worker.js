@@ -546,7 +546,8 @@ async function requestGuardianOtp(request, env, headers, registration) {
     return error("درخواست‌های کد تأیید بیش از حد مجاز است.", 429, headers);
   }
   const challengeId = "otp_" + crypto.randomUUID();
-  const code = String(crypto.getRandomInt ? crypto.getRandomInt(0, 1000000) : Math.floor(Math.random() * 1000000)).padStart(6, "0");
+  const randomCodeBytes = crypto.getRandomValues(new Uint32Array(1));
+  const code = String(randomCodeBytes[0] % 1000000).padStart(6, "0");
   const expiresAt = new Date(Date.now() + GUARDIAN_OTP_TTL_MS).toISOString();
   const codeHash = await hmacGuardianCode(secret, challengeId, code);
   await env.DB.prepare(
