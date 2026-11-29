@@ -312,6 +312,77 @@ async function guardianOtpVerify(request, env, headers) {
   return json({ ok: true, authenticated: true }, 200,
     { ...headers, "set-cookie": guardianCookie(sessionToken, GUARDIAN_SESSION_TTL_MS / 1000) });
 }
+
+async function guardianIdentity(request, env) {
+  const token = parseCookie(request, GUARDIAN_COOKIE_NAME);
+  if (!token) return null;
+  const sessionHash = await sha256(token);
+  const now = nowIso();
+  const row = await env.DB.prepare(
+    "SELECT s.guardian_account_id AS guardianAccountId, s.contact_id AS contactId, g.full_name AS fullName FROM guardian_sessions s JOIN guardian_accounts g ON g.guardian_account_id = s.guardian_account_id JOIN guardian_contacts c ON c.contact_id = s.contact_id WHERE s.session_hash = ? AND s.expires_at > ? AND s.revoked_at IS NULL AND g.status = 'active' AND c.status = 'verified' AND c.contact_type = 'mobile'"
+  ).bind(sessionHash, now).first();
+  if (!row) return null;
+  await env.DB.prepare("UPDATE guardian_sessions SET last_seen_at = ? WHERE session_hash = ?").bind(now, sessionHash).run();
+  return row;
+}
+async function guardianStudentLinks(request, env, headers) {
+  const guardian = await guardianIdentity(request, env);
+  if (!guardian) return json({ ok: false, authenticated: false }, 401, headers);
+  const links = await env.DB.prepare(
+    "SELECT s.student_id AS studentId, s.full_name AS fullName, s.grade_id AS gradeId, l.relationship AS relationship, l.created_at AS linkedAt FROM guardian_student_links l JOIN student_accounts s ON s.student_id = l.student_id WHERE l.guardian_account_id = ? AND l.status = 'active' AND s.status = 'active' ORDER BY l.created_at"
+  ).bind(guardian.guardianAccountId).all();
+  return json({ ok: true, students: links.results || [] }, 200, headers);
+}
+async function acceptGuardianInvitation(request, env, headers) {
+  const origin = request.headers.get("Origin");
+  if (!origin || !allowedOrigin(request, env)) return error("مبدأ درخواست مجاز نیست.", 403, headers);
+  const contentType = String(request.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
+  if (contentType !== "application/json") return error("نوع محتوای درخواست باید application/json باشد.", 415, headers);
+  const guardian = await guardianIdentity(request, env);
+  if (!guardian) return json({ ok: false, authenticated: false }, 401, headers);
+  const body = await bodyJson(request);
+  const token = bounded(body.invitationToken, 128, "invitationToken");
+  if (!/^[a-f0-9]{64}$/.test(token)) return error("دعوت‌نامه معتبر نیست یا منقضی شده است.", 400, headers);
+  const tokenHash = await sha256(token);
+  const now = nowIso();
+  const invitation = await env.DB.prepare(
+    "SELECT invitation_id AS invitationId, student_id AS studentId FROM guardian_student_invitations WHERE token_hash = ? AND consumed_at IS NULL AND revoked_at IS NULL AND expires_at > ?"
+  ).bind(tokenHash, now).first();
+  if (!invitation) return error("دعوت‌نامه معتبر نیست یا منقضی شده است.", 400, headers);
+  const results = await env.DB.batch([
+    env.DB.prepare("UPDATE guardian_student_invitations SET consumed_at = ?, consumed_by_guardian_account_id = ? WHERE invitation_id = ? AND consumed_at IS NULL AND revoked_at IS NULL AND expires_at > ?")
+      .bind(now, guardian.guardianAccountId, invitation.invitationId, now),
+    env.DB.prepare("INSERT INTO guardian_student_links (guardian_account_id, student_id, relationship, status, created_at, updated_at) SELECT ?, student_id, 'guardian', 'active', ?, ? FROM guardian_student_invitations WHERE invitation_id = ? AND consumed_at = ? AND consumed_by_guardian_account_id = ? ON CONFLICT(guardian_account_id, student_id) DO UPDATE SET status = 'active', updated_at = excluded.updated_at")
+      .bind(guardian.guardianAccountId, now, now, invitation.invitationId, now, guardian.guardianAccountId)
+  ]);
+  if (Number(results?.[0]?.meta?.changes || 0) !== 1 || Number(results?.[1]?.meta?.changes || 0) !== 1) {
+    return error("دعوت‌نامه معتبر نیست یا قبلاً استفاده شده است.", 400, headers);
+  }
+  return json({ ok: true, linked: true, studentId: invitation.studentId }, 200, headers);
+}
+async function createGuardianInvitation(request, env, headers) {
+  const body = await bodyJson(request);
+  const studentId = validIdentifier(body.studentId, "studentId");
+  const student = await env.DB.prepare(
+    "SELECT student_id AS studentId, full_name AS fullName FROM student_accounts WHERE student_id = ? AND status = 'active'"
+  ).bind(studentId).first();
+  if (!student) return error("پروفایل فعال دانش‌آموز پیدا نشد.", 404, headers);
+  const invitationId = "gsi_" + crypto.randomUUID();
+  const token = randomHex(32);
+  const tokenHash = await sha256(token);
+  const now = nowIso();
+  const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+  const results = await env.DB.batch([
+    env.DB.prepare("INSERT INTO guardian_student_invitations (invitation_id, student_id, token_hash, created_by, created_at, expires_at) VALUES (?, ?, ?, 'admin', ?, ?)")
+      .bind(invitationId, studentId, tokenHash, now, expiresAt),
+    env.DB.prepare("INSERT INTO audit_log (event_type, actor, license_id, code_hash, created_at, metadata_json) VALUES ('guardian.invitation.created', 'admin', NULL, NULL, ?, ?)")
+      .bind(now, JSON.stringify({ invitationId, studentId, expiresAt }))
+  ]);
+  if (Number(results?.[0]?.meta?.changes || 0) !== 1 || Number(results?.[1]?.meta?.changes || 0) !== 1)
+    return error("ایجاد دعوت‌نامه کامل نشد.", 500, headers);
+  return json({ ok: true, invitation: { invitationId, studentId, studentName: student.fullName, token, expiresAt } }, 201, headers);
+}
+
 async function guardianSession(request, env, headers) {
   const token = parseCookie(request, GUARDIAN_COOKIE_NAME);
   if (!token) return json({ ok: false, authenticated: false }, 401, headers);
@@ -627,6 +698,8 @@ async function adminRoute(request, env, url, headers) {
     return json({ ok: true, revokedSessions }, 200, { ...headers, "set-cookie": cookieHeader("", 0) });
   }
 
+  if (path === "/api/admin/guardians/invitations" && request.method === "POST")
+    return await createGuardianInvitation(request, env, headers);
   if (path === "/api/metrics" && request.method === "GET") {
     const [activations, activationAttempts, licenseRevocations, activeLicenses, activeStudents] = await Promise.all([
       env.DB.prepare("SELECT COUNT(*) AS count FROM audit_log WHERE event_type IN ('license.activated', 'license.renewal_reserved')").first(),
@@ -932,6 +1005,10 @@ export default {
         return await guardianOtpRequest(request, env, headers);
       if (url.pathname === "/api/guardians/otp/verify" && request.method === "POST")
         return await guardianOtpVerify(request, env, headers);
+      if (url.pathname === "/api/guardians/students" && request.method === "GET")
+        return await guardianStudentLinks(request, env, headers);
+      if (url.pathname === "/api/guardians/invitations/accept" && request.method === "POST")
+        return await acceptGuardianInvitation(request, env, headers);
       if (url.pathname === "/api/guardians/session" && request.method === "GET")
         return await guardianSession(request, env, headers);
       if (url.pathname === "/api/guardians/logout" && request.method === "POST")
