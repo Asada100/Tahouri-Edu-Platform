@@ -33,7 +33,7 @@ try {
       getSession: async () => ({ ok: true, authenticated: true, guardian: { fullName: "والد آزمایشی" } }),
       getStudents: async () => students,
       acceptInvitation: async token => {
-        assert.equal(token, "a".repeat(64));
+        if (token !== "a".repeat(64)) throw new Error("کد دعوت آزمایشی نادرست است.");
         students = [...students, {
           studentId: "synthetic-guardian-student-02",
           fullName: "دانش‌آموز آزمایشی دوم",
