@@ -98,5 +98,8 @@ jobs:
         run: npm run integration-test
       - name: Migration verification
         run: npm run migration-test
+
+      - name: Guardian account schema regression test
+        run: npm run guardian-schema-test
       - name: Backup and recovery verification
         run: npm run backup-recovery-test
