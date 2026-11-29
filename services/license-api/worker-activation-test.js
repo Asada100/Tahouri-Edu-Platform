@@ -204,6 +204,21 @@ async function main() {
         globalThis.fetch = originalFetch;
     }
 
+    // OTP rate limits must apply to repeated requests for the same pending contact.
+    const rateLimitIp = "203.0.113.90";
+    for (let attempt = 1; attempt <= 3; attempt++) {
+        const rateLimitedContact = await request(worker, env, "/api/guardians/otp/request", "POST", {
+            fullName: "Rate Limit Guardian", mobile: "09120001234"
+        }, "https://asada100.github.io", rateLimitIp);
+        assert.equal(rateLimitedContact.status, 202,
+            "The first three OTP requests for a contact should remain within the configured limit.");
+    }
+    const fourthOtpRequest = await request(worker, env, "/api/guardians/otp/request", "POST", {
+        fullName: "Rate Limit Guardian", mobile: "09120001234"
+    }, "https://asada100.github.io", rateLimitIp);
+    assert.equal(fourthOtpRequest.status, 429,
+        "The fourth OTP request for the same contact must be rate limited.");
+
     // Guardian OTP is available only through the explicit non-production test delivery adapter.
     const accountsBeforeDisabledDelivery = Number(db.prepare("SELECT COUNT(*) AS n FROM guardian_accounts").get().n);
     const disabledDeliveryEnv = { ...env, GUARDIAN_OTP_TEST_MODE: "false" };
