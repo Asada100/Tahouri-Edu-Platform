@@ -3,7 +3,7 @@
 <body><p id="summary">running</p><div id="app"></div>
 <script>
 window.__events=[];
-window.EventManager={emit(name,payload){window.__events.push({name,payload});}};
+window.EventManager={handlers:{},on(name,handler){(this.handlers[name]||(this.handlers[name]=[])).push(handler);},emit(name,payload){window.__events.push({name,payload});(this.handlers[name]||[]).forEach(handler=>handler(payload));}};
 window.ProfileContext={getStudentId:()=>"memory-resume-student",key:base=>base+":memory-resume-student"};
 window.ActivityManager={currentActivity:null,getCurrent(){return this.currentActivity;},resetRuntime(){this.currentActivity=null;}};
 window.ActivityState={current:"idle",set(value){this.current=value;}};
