@@ -764,3 +764,32 @@ The integration harness must use the production manager, actual SaveManager and 
 The existing engine branches do not yet share a detached prepare/commit/rollback contract. WordPuzzle has the strongest isolated-host proof, but its production screen and ActivityManager publication are not yet integrated. Quiz, Memory, Puzzle/Jigsaw, Dictation and Classification still need per-family adapters and failure-path acceptance tests. Do not enable a partial generic transaction around the current mutating restoreEngine() method and call it atomic.
 
 **Decision:** keep the runtime unchanged until the first production-backed adapter passes the complete acceptance matrix for its family, including exact storage rollback and host publication. Then integrate one family at a time behind an explicit adapter registry. No production runtime, Pages deployment, Worker, D1, or student data was changed by this diagnostic/documentation work.
+
+
+## 26. Actual resume transaction CI result and current runtime boundary — 2026-11-29
+
+This section supersedes any earlier statement in section 25 that the current experiment branch still contains no runtime transaction changes. The branch now contains changes to `engine/activity/activitySessionManager.js`. These changes are present on `experiment/local-change-journal-prototype` only; this record does not claim they are merged to `master` or deployed to GitHub Pages.
+
+**CI evidence:** run [46193382027](https://github.com/Asada100/Tahouri-Edu-Platform/actions/runs/46193382027), commit `1e96c28c509b32673553873e6e840e1a5bd7ace0`, completed successfully. The Playwright diagnostic loads the production ActivitySessionManager and SaveManager source, uses a synthetic profile-scoped browser storage key, and exercises the production WordPuzzle, Dictation and Quiz engine/screen sources.
+
+- WordPuzzle transactional resume: 7/7 checks.
+- Dictation transactional resume: 6/6 checks.
+- Quiz transactional resume: 5/5 checks.
+- Total production-manager transaction assertions: 18/18.
+- Covered paths include successful durable write/read-back before publication, write failure, read-back mismatch, engine rejection, partial engine exception, partial platform-publication rollback, and post-commit observer failure.
+- The separate session-resume transaction acceptance suite reports 0/9 failure signatures: the nine previously observed leak signatures were not observed in that suite. Its negative-path harness is not a substitute for full production-engine integration tests for every family.
+
+**Important implementation distinction:** the current manager has specialized transactional methods for WordPuzzle, Dictation and Quiz. Memory, Puzzle/Jigsaw and Classification still route through the generic restore/rollback path. That path restores captured engine/screen/platform state after a failure, but it is not equivalent to detached candidate preparation. In particular, its property snapshots can be shallow, and live screen mutations, timers, listeners, nested object mutation, or asynchronous callbacks require dedicated verification.
+
+**Not yet proven:**
+1. Actual production-engine success and failure transaction matrices for Memory, Puzzle/Jigsaw and Classification.
+2. Deep rollback of nested engine state, ScoreManager, Jigsaw facades, screen state, timers/listeners, and delayed callbacks for those families.
+3. Duplicate/concurrent resume requests and exactly-once publication under re-entrancy.
+4. Profile switching while a candidate is being prepared.
+5. Browser reload/process termination after durable commit and subsequent recovery.
+6. Explicit surfaced `rollback-failed` status when raw-storage or runtime rollback itself cannot be verified.
+7. Full Pages-base-path behavior and real-device browser behavior.
+
+**Next bounded task:** add actual-engine browser transaction acceptance tests for Memory, Puzzle/Jigsaw and Classification, including successful mid-session restore plus write/read-back failure and partial-restore rollback. Do not add another generic transaction wrapper or broaden the runtime changes until those tests identify the exact gaps.
+
+**Branch safety:** at this check, `experiment/local-change-journal-prototype` is 664 commits ahead and 1 behind `master` (diverged). Do not merge this branch wholesale. Any eventual promotion requires a separately reviewed, narrowly scoped integration plan and CI against the intended base.
