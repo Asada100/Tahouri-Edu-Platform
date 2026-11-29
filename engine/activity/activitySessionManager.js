@@ -69,6 +69,17 @@ const ActivitySessionManager = {
             return Array.isArray(data.items) && data.items.length > 0 &&
                 Array.isArray(data.categories) && data.categories.length > 0;
         }
+        if (type === "MatchingEngine" || type === "matching") {
+            const state = data.state;
+            return data.kind === "matching" && !!state && state.type === "matching" &&
+                !!state.activity && state.activity.id === session.activityId &&
+                !!state.matching && Array.isArray(state.matching.pairs) && state.matching.pairs.length > 0 &&
+                Array.isArray(state.leftItems) && state.leftItems.length > 0 &&
+                Array.isArray(state.rightItems) && state.rightItems.length > 0 &&
+                Array.isArray(state.matchedPairs) && Array.isArray(state.matchedLeftIds) &&
+                Number.isInteger(state.moves) && state.moves >= 0 &&
+                !!state.state && state.state.started === true;
+        }
         return false;
     },
 
@@ -193,6 +204,17 @@ const ActivitySessionManager = {
         const engineName = this.type(activity);
         const engine = this.getEngine(engineName);
         if (!engine) return null;
+
+        if (engineName === "matching" || engineName === "MatchingEngine") {
+            if (typeof engine.getSessionState !== "function") return null;
+            const state = engine.getSessionState();
+            if (!state || state.type !== "matching") return null;
+            return {
+                kind: "matching",
+                activity: engine.activity || activity,
+                state: JSON.parse(JSON.stringify(state))
+            };
+        }
 
         if (engineName === "DictationEngine" || engineName === "dictation") {
             if (typeof engine.getSessionState === "function") {
@@ -926,7 +948,7 @@ const ActivitySessionManager = {
         };
         Object.keys(engine).forEach(name => { previous.engine[name] = engine[name]; });
         if (previous.score) Object.keys(ScoreManager).forEach(name => { previous.score[name] = ScoreManager[name]; });
-        ["QuizScreen", "MemoryScreen", "PuzzleScreen", "ClassificationScreen", "DictationScreen"].forEach(name => {
+        ["QuizScreen", "MemoryScreen", "PuzzleScreen", "ClassificationScreen", "DictationScreen", "MatchingScreen"].forEach(name => {
             const screen = typeof window !== "undefined" ? window[name] : null;
             if (!screen) return;
             previous.screens[name] = {};
@@ -1059,6 +1081,48 @@ const ActivitySessionManager = {
 
         // Restore never calls engine.start(). Do not publish global activity
         // state until the engine has accepted its saved snapshot.
+        if (data.kind === "matching" && (engineName === "MatchingEngine" || engineName === "matching")) {
+            if (typeof engine.restoreSession !== "function" ||
+                typeof MatchingScreen === "undefined" || typeof MatchingScreen.show !== "function" ||
+                typeof document === "undefined" || !document.getElementById("app") ||
+                !data.state || data.state.type !== "matching") return false;
+
+            const previousEngineState = {};
+            Object.keys(engine).forEach(name => { previousEngineState[name] = engine[name]; });
+            const previousScreenState = {};
+            Object.keys(MatchingScreen).forEach(name => { previousScreenState[name] = MatchingScreen[name]; });
+            const app = document.getElementById("app");
+            const previousMarkup = app.innerHTML;
+            const rollback = () => {
+                Object.keys(engine).forEach(name => {
+                    if (!Object.prototype.hasOwnProperty.call(previousEngineState, name)) delete engine[name];
+                });
+                Object.assign(engine, previousEngineState);
+                Object.assign(MatchingScreen, previousScreenState);
+                app.innerHTML = previousMarkup;
+            };
+
+            try {
+                if (!engine.restoreSession(data.state)) {
+                    rollback();
+                    return false;
+                }
+                MatchingScreen.currentActivityId = activity.id;
+                MatchingScreen.completedConnectionPaths = {};
+                MatchingScreen.lastMessage = "";
+                MatchingScreen.lastMessageType = "";
+                MatchingScreen.show(engine.getState());
+                if (!app.querySelector(".matchingScreen")) {
+                    rollback();
+                    return false;
+                }
+            } catch (error) {
+                rollback();
+                throw error;
+            }
+            return true;
+        }
+
         if (data.kind === "dictation" && (engineName === "DictationEngine" || engineName === "dictation")) {
             if (!data.state || typeof engine.restoreSession !== "function") return false;
 
