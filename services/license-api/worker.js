@@ -250,7 +250,8 @@ async function guardianOtpRequest(request, env, headers) {
   const contentType = String(request.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
   if (contentType !== "application/json") return error("نوع محتوای درخواست باید application/json باشد.", 415, headers);
   const isTestDelivery = testOtpMode(env);
-  if (!isTestDelivery && (String(env.GUARDIAN_OTP_PROVIDER || "").toLowerCase() !== "kavenegar" ||
+  if (!isTestDelivery && (env.GUARDIAN_OTP_PRODUCTION_ENABLED !== "true" ||
+      String(env.GUARDIAN_OTP_PROVIDER || "").toLowerCase() !== "kavenegar" ||
       !env.KAVENEGAR_API_KEY || !env.KAVENEGAR_OTP_TEMPLATE)) {
     return json({ ok: false, code: "delivery_not_configured",
       message: "ارسال پیامک تا تکمیل تنظیمات امن درگاه غیرفعال است." }, 503, headers);
