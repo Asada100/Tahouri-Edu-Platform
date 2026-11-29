@@ -11,7 +11,8 @@
     function apiBase() {
         const cfg = window.TahouriServiceConfig || {};
         if (!cfg.enabled || !cfg.apiBaseUrl) throw new Error("سرویس طهوری در دسترس نیست.");
-        return String(cfg.apiBaseUrl).replace(/\\/$/, "");
+        const base = String(cfg.apiBaseUrl);
+        return base.endsWith("/") ? base.slice(0, -1) : base;
     }
 
     async function request(path, options) {
