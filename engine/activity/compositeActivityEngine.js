@@ -127,6 +127,47 @@
             }));
         },
 
+        getSessionState() {
+            if (!this.activity || !this.content || !this.state || this.state.finished) return null;
+            return {
+                type: 'composite',
+                activity: JSON.parse(JSON.stringify(this.activity)),
+                content: JSON.parse(JSON.stringify(this.content)),
+                state: JSON.parse(JSON.stringify(this.state))
+            };
+        },
+
+        restoreSession(snapshot) {
+            if (!snapshot || snapshot.type !== 'composite' || !snapshot.activity ||
+                !snapshot.activity.id || !snapshot.content || snapshot.content.mode !== 'composite' ||
+                !Array.isArray(snapshot.content.stages) || !snapshot.content.stages.length ||
+                !snapshot.state || snapshot.state.started !== true || snapshot.state.finished === true ||
+                !Number.isInteger(snapshot.state.currentStage) || snapshot.state.currentStage < 0 ||
+                snapshot.state.currentStage >= snapshot.content.stages.length ||
+                !Array.isArray(snapshot.state.answers) ||
+                snapshot.state.answers.length > snapshot.content.stages.length ||
+                !Number.isInteger(snapshot.state.totalStages) ||
+                snapshot.state.totalStages !== snapshot.content.stages.length ||
+                !Number.isFinite(snapshot.state.correctAnswers) || snapshot.state.correctAnswers < 0 ||
+                !Number.isFinite(snapshot.state.wrongAnswers) || snapshot.state.wrongAnswers < 0 ||
+                !Number.isFinite(snapshot.state.moves) || snapshot.state.moves < 0 ||
+                !Number.isFinite(snapshot.state.score) || snapshot.state.score < 0) return false;
+
+            let normalized;
+            try {
+                normalized = window.CompositeActivityProvider.getContent(snapshot.activity);
+            } catch (_) { return false; }
+            if (!normalized || normalized.stages.length !== snapshot.content.stages.length ||
+                normalized.stages.some((stage, index) => stage.id !== snapshot.content.stages[index].id ||
+                    stage.interaction !== snapshot.content.stages[index].interaction)) return false;
+
+            this.activity = JSON.parse(JSON.stringify(snapshot.activity));
+            this.content = normalized;
+            this.state = JSON.parse(JSON.stringify(snapshot.state));
+            this.state.result = null;
+            return true;
+        },
+
         reset() { this.activity = null; this.content = null; this.state = null; }
     };
 
