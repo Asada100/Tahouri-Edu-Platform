@@ -1206,12 +1206,22 @@ const ActivitySessionManager = {
                 : null;
             const previousMarkup = app.innerHTML;
             const rollback = () => {
+                if (engine.finishTimer !== null && engine.finishTimer !== undefined) {
+                    clearTimeout(engine.finishTimer);
+                }
                 Object.assign(engine, previousEngineState);
+                if (previousEngineState.finishPending && typeof engine.scheduleFinish === "function") {
+                    engine.finishTimer = null;
+                    engine.scheduleFinish();
+                }
                 if (previousScore) Object.assign(ScoreManager, previousScore);
                 app.innerHTML = previousMarkup;
             };
 
             try {
+                if (engine.finishTimer !== null && engine.finishTimer !== undefined) {
+                    clearTimeout(engine.finishTimer);
+                }
                 engine.activity = data.activity || activity;
                 engine.cards = JSON.parse(JSON.stringify(data.cards));
                 engine.firstCard = null;
