@@ -180,7 +180,7 @@ async function main() {
 
     const guardianLinkSessionToken = "c".repeat(64);
     const priorGuardianSession = db.prepare("SELECT guardian_account_id, contact_id FROM guardian_sessions WHERE session_hash = ?")
-        .get(await sha256(guardianLinkSessionToken));
+        .get(await sha256(guardianSessionToken));
     assert(priorGuardianSession, "Guardian test account must exist before invitation tests.");
     await db.prepare("INSERT INTO guardian_sessions (session_hash, guardian_account_id, contact_id, created_at, expires_at) VALUES (?, ?, ?, ?, ?)")
         .run(await sha256(guardianLinkSessionToken), priorGuardianSession.guardian_account_id,
