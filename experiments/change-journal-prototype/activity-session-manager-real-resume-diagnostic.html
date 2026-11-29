@@ -7,8 +7,8 @@ window.ActivityManager={currentActivity:null,getCurrent(){return this.currentAct
 window.Navigation={dashboardOpens:0,openDashboard(){this.dashboardOpens++;}};
 window.ActivityState={current:"idle",set(v){this.current=v;},get(){return this.current;}};
 window.ScoreManager={score:0,correct:0,wrong:0,reset(){this.score=0;this.correct=0;this.wrong=0;}};
-window.App={resolveActivityById:id=>id==="resume-proof-activity"?window.__activity:(id==="dictation-resume-proof"?window.__dictationActivity:(id==="quiz-resume-proof"?window.__quizActivity:(id==="matching-resume-proof"?window.__matchingActivity:null)))};
-window.EngineManager={getEngine:name=>name==="WordPuzzleEngine"?window.WordPuzzleEngine:(name==="DictationEngine"?window.DictationEngine:(name==="QuizEngine"?window.QuizEngine:(name==="matching"||name==="MatchingEngine"?window.MatchingEngine:null)))};
+window.App={resolveActivityById:id=>id==="resume-proof-activity"?window.__activity:(id==="dictation-resume-proof"?window.__dictationActivity:(id==="quiz-resume-proof"?window.__quizActivity:(id==="matching-resume-proof"?window.__matchingActivity:(id==="composite-resume-proof"?window.__compositeActivity:null))))};
+window.EngineManager={getEngine:name=>name==="WordPuzzleEngine"?window.WordPuzzleEngine:(name==="DictationEngine"?window.DictationEngine:(name==="QuizEngine"?window.QuizEngine:(name==="matching"||name==="MatchingEngine"?window.MatchingEngine:(name==="composite"?window.CompositeActivityEngine:null))))};
 </script>
 <script src="/engine/core/saveManager.js"></script>
 <script src="/engine/wordPuzzle/pathEngine.js"></script>
@@ -26,6 +26,9 @@ window.EngineManager={getEngine:name=>name==="WordPuzzleEngine"?window.WordPuzzl
 <script src="/engine/activity/matchingTypes/matchingTypeRegistry.js"></script>
 <script src="/engine/activity/matchingTypes/basicMatching.js"></script>
 <script src="/engine/activity/matchingEngine.js"></script>
+<script src="/engine/question/compositeActivityProvider.js"></script>
+<script src="/engine/activity/compositeActivityEngine.js"></script>
+<script src="/engine/ui/compositeActivityScreen.js"></script>
 <script src="/engine/ui/matchingScreen.js"></script>
 <script src="/engine/activity/activitySessionManager.js"></script>
 <script>
@@ -327,6 +330,81 @@ try{
  document.querySelector("#summary").textContent="PASS — 26/26 actual runtime transaction assertions";
 }catch(error){
  window.__matchingResumeDiagnostic={total:2,reproduced:report.length,error:error.message,results:report};
+ document.querySelector("#summary").textContent="FAIL — "+error.message;throw error;
+}finally{manager.installExitControl=originalInstall;}
+})();
+</script><script>
+(async function(){
+const report=[];const key=window.ProfileContext.key("Tahouri_ActivitySession");
+const engine=window.CompositeActivityEngine,matching=window.MatchingEngine,screen=window.CompositeActivityScreen,manager=window.ActivitySessionManager;
+const activity=await fetch("/content/grades/grade6/science/chapter1/compositeAnimalMediaDemo/activity.json").then(r=>{if(!r.ok)throw Error("Could not load real composite activity");return r.json();});
+activity.id="composite-resume-proof";window.__compositeActivity=activity;
+const originalInstall=manager.installExitControl;
+manager.installExitControl=()=>{manager.removeExitControl();const b=document.createElement("button");b.id=manager.exitControlId;document.body.appendChild(b);};
+function reset(){
+ manager.currentSession=null;manager.gameplayActive=false;manager.restoringSession=false;
+ engine.reset();matching.reset();screen.activity=null;screen.state=null;screen.activeMatchingStageId=null;screen.selectedOptionId=null;
+ window.ActivityManager.currentActivity=null;window.ActivityState.current="idle";
+ document.body.classList.remove("activity-playing");while(document.getElementById(manager.exitControlId))document.getElementById(manager.exitControlId).remove();
+ document.getElementById("app").innerHTML="";window.__events=[];window.SaveManager.remove(key);
+ manager.installExitControl=originalInstall;
+}
+function check(ok,name,detail){if(!ok)throw Error("ASSERTION FAILED: "+name+" — "+detail);report.push({name,detail});console.log("PASS — "+name+" — "+detail);}
+try{
+ reset();
+ engine.start(activity);screen.activity=activity;screen.state=engine.getState();screen.selectedOptionId="cat-mammal";screen.render();
+ window.ActivityManager.currentActivity=activity;window.ActivityState.current="playing";document.body.classList.add("activity-playing");
+ manager.currentSession=manager.begin(activity);manager.gameplayActive=true;manager.installExitControl();
+ let exitOk=manager.exit(),saved=JSON.parse(window.SaveManager.readRaw(key).value);
+ check(exitOk&&saved.engineState.kind==="composite"&&saved.engineState.state.state.currentStage===0&&
+ saved.engineState.screen.selectedOptionId==="cat-mammal"&&saved.status==="resumable",
+ "Composite choice stage exit captures selected answer",
+ "the parent composite stage and pending option are persisted without advancing the learner");
+ let resumed=await manager.resume(activity.id);
+ check(resumed&&engine.state.currentStage===0&&engine.state.answers.length===0&&
+ screen.selectedOptionId==="cat-mammal"&&document.getElementById("app").querySelector(".compositeActivityScreen")&&
+ document.getElementById("app").textContent.includes("مرحله ۱ از ۳"),
+ "Composite choice stage resumes with pending selection",
+ "the original choice stage and selected option render again after runtime reset and dashboard return");
+
+ reset();
+ engine.start(activity);
+ engine.answer("cat-mammal");engine.next();
+ engine.answer("frog-amphibian");engine.next();
+ screen.activity=activity;screen.state=engine.getState();screen.activeMatchingStageId=null;screen.selectedOptionId=null;screen.render();
+ if(!matching.activity||matching.activity.id!=="composite-resume-proof::animal-group-matching")throw Error("Real composite matching stage did not start");
+ matching.select("left","cat");matching.select("right","mammal");
+ const partialMatch=matching.getSessionState();
+ window.ActivityManager.currentActivity=activity;window.ActivityState.current="playing";document.body.classList.add("activity-playing");
+ manager.currentSession=manager.begin(activity);manager.gameplayActive=true;manager.installExitControl();
+ const dashboardBefore=window.Navigation.dashboardOpens;
+ exitOk=manager.exit();saved=JSON.parse(window.SaveManager.readRaw(key).value);
+ check(exitOk&&saved.status==="resumable"&&saved.engineState.kind==="composite"&&
+ saved.engineState.state.state.currentStage===2&&saved.engineState.state.state.answers[0].optionId==="cat-mammal"&&
+ saved.engineState.state.state.answers[1].optionId==="frog-amphibian"&&
+ saved.engineState.matching.state.matchedPairs.length===1&&saved.engineState.matching.state.moves===1&&
+ window.Navigation.dashboardOpens===dashboardBefore+1,
+ "Composite matching stage exit captures parent and child progress",
+ "both completed choice stages and one nested animal match are durably stored under the parent activity");
+ resumed=await manager.resume(activity.id);
+ check(resumed&&manager.currentSession.status==="active"&&engine.state.currentStage===2&&
+ engine.state.answers[0].optionId==="cat-mammal"&&engine.state.answers[1].optionId==="frog-amphibian"&&
+ matching.matchedPairs.length===1&&matching.matchedLeftIds.includes("cat")&&matching.moves===1&&
+ matching.activity.id==="composite-resume-proof::animal-group-matching"&&
+ document.getElementById("app").querySelector(".matchingScreen")&&
+ document.getElementById("app").textContent.includes("حرکت‌ها: 1"),
+ "Composite matching stage resumes actual child engine and screen",
+ "parent CompositeActivityEngine and nested MatchingEngine restore together with both prior choice answers and partial matching");
+ matching.select("left","frog");matching.select("right","amphibian");
+ check(matching.matchedPairs.length===2&&matching.moves===2&&
+ document.getElementById("app").querySelector(".matchingScreen"),
+ "Composite matching stage remains playable after resume",
+ "a new correct relation can be completed after restoration without restarting or losing earlier progress");
+ window.SaveManager.remove(key);
+ window.__compositeResumeDiagnostic={total:5,reproduced:report.length,results:report};
+ document.querySelector("#summary").textContent="PASS — 31/31 actual runtime transaction assertions";
+}catch(error){
+ window.__compositeResumeDiagnostic={total:5,reproduced:report.length,error:error.message,results:report};
  document.querySelector("#summary").textContent="FAIL — "+error.message;throw error;
 }finally{manager.installExitControl=originalInstall;}
 })();
