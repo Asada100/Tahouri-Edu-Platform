@@ -72,20 +72,25 @@ check(engine.matchedPairs===1&&engine.firstCard===null&&engine.secondCard===null
 reset();seed();
 engine.cards[0].flipped=true;engine.cards[1].flipped=false;engine.cards[2].flipped=true;
 engine.firstCard=engine.cards[0];engine.secondCard=engine.cards[2];engine.lockBoard=true;
+engine.mismatchPending=true;engine.mismatchDueAt=Date.now()+5000;engine.mismatchTimer=null;
 const transient=manager.snapshot(activity);
-check(transient.firstCardId==="a1"&&transient.secondCardId==="b1"&&transient.lockBoard===true,
-"Memory snapshot records transient two-card identity","both pending card IDs and the board lock are persisted for diagnosis");
+check(transient.firstCardId==="a1"&&transient.secondCardId==="b1"&&transient.lockBoard===true&&transient.mismatchPending===true&&transient.mismatchDueAt>Date.now(),
+"Memory snapshot records mismatch countdown","both card IDs, board lock and remaining-delay deadline are persisted");
 reset();
 const transientSession={version:manager.VERSION,schemaVersion:manager.SCHEMA_VERSION,id:"memory-resume-session",profileId:"memory-resume-student",activityId:activity.id,activityType:"MemoryEngine",status:"resumable",startedAt:1,updatedAt:1,engineState:transient};
 if(!SaveManager.save(key,transientSession))throw Error("transient seed failed");
 reset();const transientOk=await manager.resume(activity.id);
-check(transientOk===true&&engine.firstCard===null&&engine.secondCard===null&&engine.lockBoard===false&&engine.cards.filter(card=>card.flipped&&!card.matched).length===0,
-"Memory transient mismatch resumes unlocked and face-down","both unmatched cards are normalized; no orphan pointers or board lock remain");
+check(transientOk===true&&engine.firstCard===engine.cards.find(card=>card.id==="a1")&&engine.secondCard===engine.cards.find(card=>card.id==="b1")&&engine.lockBoard===true&&engine.mismatchPending===true&&engine.mismatchTimer!==null&&engine.cards.filter(card=>card.flipped&&!card.matched).length===2,
+"Memory mismatch resumes with both cards and timer","the exact two face-up card references and pending countdown are restored after commit");
+engine.mismatchDueAt=Date.now()-1;engine.scheduleMismatch();
+await new Promise(resolve=>setTimeout(resolve,30));
+check(engine.firstCard===null&&engine.secondCard===null&&engine.lockBoard===false&&engine.mismatchPending===false&&engine.cards.filter(card=>card.flipped&&!card.matched).length===0,
+"Memory mismatch countdown completes after resume","the restored timer turns both cards face-down and unlocks the board");
 const freshCard=document.querySelector('.memoryCard[data-id="a2"]');
-if(!freshCard)throw Error("fresh card button missing after transient resume");
+if(!freshCard)throw new Error("fresh card button missing after mismatch timer");
 freshCard.click();
 check(engine.firstCard===engine.cards.find(card=>card.id==="a2")&&engine.firstCard.flipped===true&&engine.lockBoard===false,
-"Memory accepts a fresh selection after transient resume","a real MemoryScreen click starts a new turn in the restored MemoryEngine");
+"Memory accepts a fresh selection after mismatch timer","a real MemoryScreen click starts a new turn after the restored delay");
 
 
 // 6. The final matched pair persists a pending finish deadline and resumes it only after commit.
@@ -112,7 +117,7 @@ check(window.__events.filter(item=>item.name==="activityFinished").length===1,
 "Memory duplicate finish is suppressed","a second finish call cannot emit another activityFinished event");
 
 SaveManager.remove(key);
-document.querySelector("#summary").textContent="PASS — "+report.length+"/14 Memory runtime assertions; mid-turn and final-completion resume verified";
+document.querySelector("#summary").textContent="PASS — "+report.length+"/15 Memory runtime assertions; mid-turn, mismatch and final-completion resume verified";
 window.__memoryResumeDiagnostic={total:report.length,passed:report.length,knownGaps:0,results:report};
 }catch(error){
 document.querySelector("#summary").textContent="FAIL — "+error.message;
