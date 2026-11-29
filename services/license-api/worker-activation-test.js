@@ -85,6 +85,18 @@ async function main() {
     };
 
 
+    // Real delivery remains disabled unless the explicit production kill-switch is enabled.
+    const gatedEnv = {
+        ...env, GUARDIAN_OTP_TEST_MODE: "false", GUARDIAN_OTP_PROVIDER: "kavenegar",
+        KAVENEGAR_API_KEY: "mock-api-key", KAVENEGAR_OTP_TEMPLATE: "tahouri_test"
+    };
+    const gatedCount = Number(db.prepare("SELECT COUNT(*) AS n FROM guardian_accounts").get().n);
+    const gatedResponse = await request(worker, gatedEnv, "/api/guardians/otp/request", "POST", {
+        fullName: "Gated Guardian", mobile: "09120003333"
+    }, "https://asada100.github.io", "203.0.113.69");
+    assert.equal(gatedResponse.status, 503, "Provider credentials alone must not enable production OTP.");
+    assert.equal(Number(db.prepare("SELECT COUNT(*) AS n FROM guardian_accounts").get().n), gatedCount);
+
     // The Kavenegar adapter is exercised with a mocked HTTP response; no real SMS is sent.
     const originalFetch = globalThis.fetch;
     globalThis.fetch = async (url, options) => {
@@ -102,7 +114,8 @@ async function main() {
     try {
         const providerEnv = {
             ...env, GUARDIAN_OTP_TEST_MODE: "false", GUARDIAN_OTP_PROVIDER: "kavenegar",
-            KAVENEGAR_API_KEY: "mock-api-key", KAVENEGAR_OTP_TEMPLATE: "tahouri_test"
+            KAVENEGAR_API_KEY: "mock-api-key", KAVENEGAR_OTP_TEMPLATE: "tahouri_test",
+            GUARDIAN_OTP_PRODUCTION_ENABLED: "true"
         };
         const providerStart = await request(worker, providerEnv, "/api/guardians/otp/request", "POST", {
             fullName: "Mock Provider Guardian", mobile: "09120001111"
