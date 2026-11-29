@@ -815,3 +815,22 @@ The earlier run 206 failure was a stale runner expectation (6 assertions / 2 kno
 **Transient two-card state remains deliberately conservative:** if the snapshot records `lockBoard` or a `secondCardId`, restore currently turns unmatched face-up cards face-down and clears the turn pointers/lock. This avoids resuming into a permanently locked board, but it does not preserve the exact remaining mismatch-delay timer. A dedicated actual-engine + actual-screen test for this transient state, including a fresh click after resume, is still required. Final-pair completion timing and restoration of the `finished` state also remain unverified.
 
 **Scope boundary:** this is evidence for Memory only. It does not establish acceptance for Puzzle/Jigsaw or Classification, and it does not promote this experiment branch to `master` or deploy it to Pages/Worker/D1. The branch remains divergent; no merge or deployment was performed.
+
+
+
+## 28. Memory transient two-card resume acceptance — 2026-11-29
+
+**CI evidence:** run [46233717181](https://github.com/Asada100/Tahouri-Edu-Platform/actions/runs/46233717181), head `f5a23fe1b948bf632519579374ec96c1b37b1f09`, completed successfully. The run executed the actual MemoryEngine + MemoryScreen resume diagnostic and reported:
+
+`ACTUAL MEMORY ENGINE + SCREEN RESUME DIAGNOSTIC: PASS (10/10 assertions; 0 known mid-turn gaps reproduced)`
+
+The three additional assertions establish that:
+- The transient two-card snapshot records both pending card IDs and the board lock.
+- After restore, unmatched cards are face-down, `firstCard` and `secondCard` are null, and `lockBoard` is false.
+- A real MemoryScreen click after restore starts a fresh turn in the restored MemoryEngine.
+
+The seven prior assertions also passed in this run, covering actual resume, restored screen clicks, exact rollback on storage failure, screen rejection, stable first-card identity, pointer reconnection, and completion of a matching pair.
+
+**Boundary / known limitation:** transient mismatch recovery intentionally returns to a stable playable turn; it does not preserve the exact remaining mismatch-delay timer. Final-pair completion timing (the delayed finish path) and restoration of the `finished` state remain separate, unverified work. This 10/10 result does not imply Puzzle/Jigsaw or Classification acceptance.
+
+**Next task:** investigate and test Memory final-pair/finish-state recovery, then proceed to actual-engine acceptance for Puzzle/Jigsaw and Classification. Keep all work on this experiment branch; no merge or deployment to master, Pages, Worker, or D1 was performed.
