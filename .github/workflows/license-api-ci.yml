@@ -12,6 +12,7 @@ on:
       - "engine/core/tahouriServiceConfig.js"
       - "engine/core/guardianClient.js"
       - "engine/ui/guardianScreen.js"
+      - "engine/ui/screen.js"
       - "index.html"
       - ".github/workflows/license-api-ci.yml"
   pull_request:
@@ -113,6 +114,7 @@ jobs:
         run: |
           node --check ../../engine/core/guardianClient.js
           node --check ../../engine/ui/guardianScreen.js
+          node --check ../../engine/ui/screen.js
           node --check guardian-client-test.mjs
 
       - name: Guardian client API contract and session test
