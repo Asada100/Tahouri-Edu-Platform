@@ -26,6 +26,7 @@ on:
       - "engine/core/tahouriServiceConfig.js"
       - "engine/core/guardianClient.js"
       - "engine/ui/guardianScreen.js"
+      - "engine/ui/screen.js"
       - ".github/workflows/license-api-ci.yml"
 
 permissions:
