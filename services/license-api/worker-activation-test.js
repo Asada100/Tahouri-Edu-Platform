@@ -88,12 +88,12 @@ async function main() {
     // The Kavenegar adapter is exercised with a mocked HTTP response; no real SMS is sent.
     const originalFetch = globalThis.fetch;
     globalThis.fetch = async (url, options) => {
-        assert.match(String(url), /api\\.kavenegar\\.com\\/v1\\/mock-api-key\\/verify\\/lookup\\.json/);
+        assert.ok(String(url).includes("https://api.kavenegar.com/v1/mock-api-key/verify/lookup.json"));
         assert.equal(options.method, "GET");
         const parsed = new URL(String(url));
         assert.equal(parsed.searchParams.get("receptor"), "09120001111");
         assert.equal(parsed.searchParams.get("template"), "tahouri_test");
-        assert.match(parsed.searchParams.get("token"), /^\\d{6}$/);
+        assert.match(parsed.searchParams.get("token"), /^\d{6}$/);
         return new Response(JSON.stringify({
             return: { status: 200, message: "تایید شد" },
             entries: { messageid: 987654321, status: 1, statustext: "در صف ارسال" }
