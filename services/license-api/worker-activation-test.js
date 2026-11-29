@@ -222,27 +222,27 @@ async function main() {
 
     const guardianAccept = await worker.fetch(new Request("https://api.example.test/api/guardians/invitations/accept", {
         method: "POST",
-        headers: { cookie: "tahouri_guardian_session=" + guardianSessionToken,
+        headers: { cookie: "tahouri_guardian_session=" + guardianLinkSessionToken,
             origin: env.APP_ORIGIN, "content-type": "application/json" },
         body: JSON.stringify({ invitationToken: invitationBody.invitation.token })
     }), env);
     assert.equal(guardianAccept.status, 200, "A verified guardian must be able to accept a valid invitation.");
     assert.deepEqual(await guardianAccept.json(), { ok: true, linked: true, studentId: linkedStudentId });
     assert.equal(db.prepare("SELECT status FROM guardian_student_links WHERE guardian_account_id = (SELECT guardian_account_id FROM guardian_sessions WHERE session_hash = ?) AND student_id = ?")
-        .get(await sha256(guardianSessionToken), linkedStudentId).status, "active");
+        .get(await sha256(guardianLinkSessionToken), linkedStudentId).status, "active");
     assert.ok(db.prepare("SELECT consumed_at FROM guardian_student_invitations WHERE invitation_id = ?")
         .get(invitationBody.invitation.invitationId).consumed_at);
 
     const reusedInvitation = await worker.fetch(new Request("https://api.example.test/api/guardians/invitations/accept", {
         method: "POST",
-        headers: { cookie: "tahouri_guardian_session=" + guardianSessionToken,
+        headers: { cookie: "tahouri_guardian_session=" + guardianLinkSessionToken,
             origin: env.APP_ORIGIN, "content-type": "application/json" },
         body: JSON.stringify({ invitationToken: invitationBody.invitation.token })
     }), env);
     assert.equal(reusedInvitation.status, 400, "A consumed invitation must not be reusable.");
 
     const guardianStudents = await worker.fetch(new Request("https://api.example.test/api/guardians/students", {
-        method: "GET", headers: { cookie: "tahouri_guardian_session=" + guardianSessionToken }
+        method: "GET", headers: { cookie: "tahouri_guardian_session=" + guardianLinkSessionToken }
     }), env);
     assert.equal(guardianStudents.status, 200);
     const guardianStudentsBody = await guardianStudents.json();
@@ -257,7 +257,7 @@ async function main() {
             new Date(Date.now() - 1000).toISOString());
     const expiredAccept = await worker.fetch(new Request("https://api.example.test/api/guardians/invitations/accept", {
         method: "POST",
-        headers: { cookie: "tahouri_guardian_session=" + guardianSessionToken,
+        headers: { cookie: "tahouri_guardian_session=" + guardianLinkSessionToken,
             origin: env.APP_ORIGIN, "content-type": "application/json" },
         body: JSON.stringify({ invitationToken: expiredToken })
     }), env);
