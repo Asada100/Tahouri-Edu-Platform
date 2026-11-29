@@ -22,12 +22,15 @@ db.exec(`
 
 const migration = readFileSync(new URL("./migrations/0006_guardian_accounts_and_otp.sql", import.meta.url), "utf8");
 db.exec(migration);
+const sessionsMigration = readFileSync(new URL("./migrations/0007_guardian_sessions.sql", import.meta.url), "utf8");
+db.exec(sessionsMigration);
 
 const tables = db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(row => row.name);
-for (const name of ["guardian_accounts", "guardian_contacts", "guardian_student_links", "otp_challenges"]) {
+for (const name of ["guardian_accounts", "guardian_contacts", "guardian_student_links", "otp_challenges", "guardian_sessions"]) {
   assert.ok(tables.includes(name), `Missing table: ${name}`);
 }
 assert.equal(db.prepare("SELECT version FROM schema_migrations WHERE version=6").get()?.version, 6);
+assert.equal(db.prepare("SELECT version FROM schema_migrations WHERE version=7").get()?.version, 7);
 assert.equal(db.prepare("SELECT full_name FROM student_accounts WHERE student_id='student-existing'").get()?.full_name, "Student Existing");
 assert.equal(db.prepare("SELECT student_id FROM licenses WHERE license_id='license-existing'").get()?.student_id, "student-existing");
 
@@ -39,6 +42,12 @@ db.prepare("INSERT INTO guardian_contacts (contact_id, guardian_account_id, cont
 db.prepare("INSERT INTO guardian_student_links VALUES (?, ?, 'parent', 'active', ?, ?)").run("guardian-a", "student-existing", now, now);
 db.prepare("INSERT INTO guardian_student_links VALUES (?, ?, 'parent', 'active', ?, ?)").run("guardian-b", "student-existing", now, now);
 assert.equal(db.prepare("SELECT COUNT(*) AS n FROM guardian_student_links WHERE student_id='student-existing' AND status='active'").get().n, 2);
+db.prepare("UPDATE guardian_contacts SET status = 'verified', verified_at = ? WHERE contact_id = ?").run(now, "contact-a");
+assert.throws(() => db.prepare("UPDATE guardian_contacts SET status = 'verified', verified_at = ? WHERE contact_id = ?").run(now, "contact-b"), /UNIQUE constraint failed/);
+db.prepare("INSERT INTO guardian_sessions (session_hash, guardian_account_id, contact_id, created_at, expires_at) VALUES (?, ?, ?, ?, ?)").run("session-hash-only", "guardian-a", "contact-a", now, "2026-11-29T08:00:00.000Z");
+assert.equal(db.prepare("SELECT guardian_account_id FROM guardian_sessions WHERE session_hash = ?").get("session-hash-only").guardian_account_id, "guardian-a");
+assert.equal(db.prepare("SELECT COUNT(*) AS n FROM guardian_sessions WHERE session_hash = ?").get("raw-session-token-must-not-be-stored").n, 0);
+
 
 assert.throws(() => db.prepare("INSERT INTO guardian_contacts (contact_id, guardian_account_id, contact_type, normalized_value, display_value, status, created_at, updated_at) VALUES (?, ?, 'mobile', ?, ?, 'verified', ?, ?)").run("bad-verified", "guardian-a", "+989122222222", "09122222222", now, now), /CHECK constraint failed/);
 assert.throws(() => db.prepare("INSERT INTO otp_challenges (challenge_id, contact_id, purpose, code_hash, created_at, expires_at, failed_attempts) VALUES (?, ?, 'registration', ?, ?, ?, 6)").run("otp-bad", "contact-a", "hash", now, "2026-11-29T00:02:00.000Z"), /CHECK constraint failed/);
