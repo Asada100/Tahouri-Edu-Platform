@@ -269,7 +269,7 @@ async function main() {
         const form = new URLSearchParams(options.body);
         assert.equal(form.get("receptor"), "09120009998");
         assert.equal(form.get("template"), "tahouri_production_test");
-        assert.match(form.get("token"), /^\\d{6}$/);
+        assert.match(form.get("token"), /^\d{6}$/);
         return new Response(JSON.stringify({
             return: { status: 200, message: "accepted" },
             entries: { messageid: 987654322, status: 1, statustext: "queued" }
