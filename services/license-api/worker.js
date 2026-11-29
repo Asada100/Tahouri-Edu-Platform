@@ -493,7 +493,7 @@ async function listGuardianInvitations(env, headers) {
 }
 
 async function guardianSession(request, env, headers) {
-  const token = parseCookie(request, GUARDIAN_COOKIE_NAME);
+  const token = bearerOrCookieToken(request, GUARDIAN_COOKIE_NAME);
   if (!token) return json({ ok: false, authenticated: false }, 401, headers);
   const sessionHash = await sha256(token);
   const now = nowIso();
