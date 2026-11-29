@@ -56,7 +56,7 @@ const delivery = {
 const source = readFileSync(new URL("./worker.js", import.meta.url), "utf8");
 const worker = (await import("data:text/javascript;base64," + Buffer.from(source).toString("base64"))).default;
 const env = {
-  DB,
+  DB: D1,
   ADMIN_ORIGIN: "https://asada100.github.io",
   APP_ORIGIN: "https://asada100.github.io",
   GUARDIAN_OTP_HMAC_SECRET: "guardian-otp-test-secret-at-least-32-bytes-long",
