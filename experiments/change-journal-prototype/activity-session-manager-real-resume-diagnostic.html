@@ -363,7 +363,7 @@ try{
  let resumed=await manager.resume(activity.id);
  check(resumed&&engine.state.currentStage===0&&engine.state.answers.length===0&&
  screen.selectedOptionId==="cat-mammal"&&document.getElementById("app").querySelector(".compositeActivityScreen")&&
- document.getElementById("app").textContent.includes("مرحله ۱ از ۳"),
+ document.getElementById("app").textContent.includes("مرحله 1 از 3"),
  "Composite choice stage resumes with pending selection",
  "the original choice stage and selected option render again after runtime reset and dashboard return");
 
