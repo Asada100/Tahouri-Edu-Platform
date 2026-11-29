@@ -210,13 +210,51 @@ function testOtpMode(env) {
 function guardianCookie(value, maxAge) {
   return GUARDIAN_COOKIE_NAME + "=" + value + "; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=" + maxAge;
 }
+async function sendGuardianOtp(mobile, code, env) {
+  const provider = String(env.GUARDIAN_OTP_PROVIDER || "").trim().toLowerCase();
+  if (provider !== "kavenegar") {
+    throw Object.assign(new Error("OTP provider is not configured."), { code: "provider_not_configured" });
+  }
+  const apiKey = String(env.KAVENEGAR_API_KEY || "").trim();
+  const template = String(env.KAVENEGAR_OTP_TEMPLATE || "").trim();
+  if (!apiKey || !template) {
+    throw Object.assign(new Error("OTP provider credentials are incomplete."), { code: "provider_not_configured" });
+  }
+
+  const endpoint = new URL("https://api.kavenegar.com/v1/" +
+    encodeURIComponent(apiKey) + "/verify/lookup.json");
+  endpoint.searchParams.set("receptor", mobile);
+  endpoint.searchParams.set("token", code);
+  endpoint.searchParams.set("template", template);
+
+  const response = await fetch(endpoint.toString(), {
+    method: "GET",
+    headers: { "accept": "application/json", "cache-control": "no-store" },
+    signal: AbortSignal.timeout(10000)
+  });
+  if (!response.ok) {
+    throw Object.assign(new Error("OTP provider HTTP request failed."), { code: "provider_http_error" });
+  }
+  const payload = await response.json();
+  if (Number(payload?.return?.status) !== 200) {
+    throw Object.assign(new Error("OTP provider rejected the request."), { code: "provider_rejected" });
+  }
+  const entry = Array.isArray(payload.entries) ? payload.entries[0] : payload.entries;
+  const reference = entry?.messageid == null ? null : String(entry.messageid);
+  return { provider: "kavenegar", reference };
+}
+
 async function guardianOtpRequest(request, env, headers) {
   const origin = request.headers.get("Origin");
   if (!origin || !allowedOrigin(request, env)) return error("مبدأ درخواست مجاز نیست.", 403, headers);
   const contentType = String(request.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
   if (contentType !== "application/json") return error("نوع محتوای درخواست باید application/json باشد.", 415, headers);
-  if (!testOtpMode(env)) return json({ ok: false, code: "delivery_not_configured",
-    message: "ارسال پیامک تا اتصال و آزمون درگاه پیامک غیرفعال است." }, 503, headers);
+  const isTestDelivery = testOtpMode(env);
+  if (!isTestDelivery && (String(env.GUARDIAN_OTP_PROVIDER || "").toLowerCase() !== "kavenegar" ||
+      !env.KAVENEGAR_API_KEY || !env.KAVENEGAR_OTP_TEMPLATE)) {
+    return json({ ok: false, code: "delivery_not_configured",
+      message: "ارسال پیامک تا تکمیل تنظیمات امن درگاه غیرفعال است." }, 503, headers);
+  }
 
   const body = await bodyJson(request);
   const fullName = bounded(body.fullName, 120, "fullName");
@@ -270,12 +308,29 @@ async function guardianOtpRequest(request, env, headers) {
     contact = { contactId, guardianAccountId };
   }
   statements.push(env.DB.prepare(
-    "INSERT INTO otp_challenges (challenge_id, guardian_account_id, contact_id, purpose, code_hash, created_at, expires_at, failed_attempts, max_attempts, request_ip_hash, delivery_provider, delivery_reference) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 5, ?, 'test', 'test-only')"
-  ).bind(challengeId, contact.guardianAccountId, contact.contactId, purpose, codeHash, createdAt, expiresAt, ipHash));
+    "INSERT INTO otp_challenges (challenge_id, guardian_account_id, contact_id, purpose, code_hash, created_at, expires_at, failed_attempts, max_attempts, request_ip_hash, delivery_provider, delivery_reference) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 5, ?, ?, ?)"
+  ).bind(challengeId, contact.guardianAccountId, contact.contactId, purpose, codeHash, createdAt, expiresAt,
+      ipHash, isTestDelivery ? "test" : "pending", isTestDelivery ? "test-only" : null));
   await env.DB.batch(statements);
 
+  if (!isTestDelivery) {
+    try {
+      const delivery = await sendGuardianOtp(mobile.display, code, env);
+      await env.DB.prepare(
+        "UPDATE otp_challenges SET delivery_provider = ?, delivery_reference = ? WHERE challenge_id = ?"
+      ).bind(delivery.provider, delivery.reference, challengeId).run();
+    } catch {
+      const failedAt = nowIso();
+      await env.DB.prepare(
+        "UPDATE otp_challenges SET delivery_provider = 'kavenegar_failed', expires_at = ? WHERE challenge_id = ? AND consumed_at IS NULL"
+      ).bind(failedAt, challengeId).run();
+      return json({ ok: false, code: "otp_delivery_failed",
+        message: "ارسال کد انجام نشد. لطفاً کمی بعد دوباره تلاش کنید." }, 503, headers);
+    }
+  }
+
   const response = { ok: true, challengeId, expiresInSeconds: 120 };
-  if (testOtpMode(env)) response.testCode = code;
+  if (isTestDelivery) response.testCode = code;
   return json(response, 202, headers);
 }
 async function guardianOtpVerify(request, env, headers) {
