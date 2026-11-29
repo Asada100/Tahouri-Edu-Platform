@@ -240,6 +240,9 @@ const ActivitySessionManager = {
                 finishPending: !!engine.finishPending,
                 finishDueAt: engine.finishDueAt === null || engine.finishDueAt === undefined
                     ? null : Number(engine.finishDueAt),
+                mismatchPending: !!engine.mismatchPending,
+                mismatchDueAt: engine.mismatchDueAt === null || engine.mismatchDueAt === undefined
+                    ? null : Number(engine.mismatchDueAt),
                 score: Number(typeof ScoreManager !== "undefined" ? ScoreManager.score || 0 : 0),
                 correct: Number(typeof ScoreManager !== "undefined" ? ScoreManager.correct || 0 : 0),
                 wrong: Number(typeof ScoreManager !== "undefined" ? ScoreManager.wrong || 0 : 0)
@@ -1021,9 +1024,9 @@ const ActivitySessionManager = {
             try { EventManager.emit("activityResumed", candidate); }
             catch (error) { console.error("Activity resume event delivery failed after commit", error); }
 
-            if ((candidate.activityType === "MemoryEngine" || candidate.activityType === "memory") &&
-                engine.finishPending && typeof engine.scheduleFinish === "function") {
-                engine.scheduleFinish();
+            if (candidate.activityType === "MemoryEngine" || candidate.activityType === "memory") {
+                if (engine.finishPending && typeof engine.scheduleFinish === "function") engine.scheduleFinish();
+                if (engine.mismatchPending && typeof engine.scheduleMismatch === "function") engine.scheduleMismatch();
             }
 
             console.log("ActivitySessionManager: Transactional session restored", {
@@ -1197,7 +1200,8 @@ const ActivitySessionManager = {
             const engineFields = [
                 "activity", "cards", "firstCard", "secondCard", "lockBoard",
                 "matchedPairs", "moves", "totalPairs", "finished",
-                "finishTimer", "finishPending", "finishDueAt"
+                "finishTimer", "finishPending", "finishDueAt",
+                "mismatchTimer", "mismatchPending", "mismatchDueAt"
             ];
             const previousEngineState = {};
             engineFields.forEach(key => { previousEngineState[key] = engine[key]; });
@@ -1206,22 +1210,24 @@ const ActivitySessionManager = {
                 : null;
             const previousMarkup = app.innerHTML;
             const rollback = () => {
-                if (engine.finishTimer !== null && engine.finishTimer !== undefined) {
-                    clearTimeout(engine.finishTimer);
-                }
+                if (engine.finishTimer !== null && engine.finishTimer !== undefined) clearTimeout(engine.finishTimer);
+                if (engine.mismatchTimer !== null && engine.mismatchTimer !== undefined) clearTimeout(engine.mismatchTimer);
                 Object.assign(engine, previousEngineState);
                 if (previousEngineState.finishPending && typeof engine.scheduleFinish === "function") {
                     engine.finishTimer = null;
                     engine.scheduleFinish();
+                }
+                if (previousEngineState.mismatchPending && typeof engine.scheduleMismatch === "function") {
+                    engine.mismatchTimer = null;
+                    engine.scheduleMismatch();
                 }
                 if (previousScore) Object.assign(ScoreManager, previousScore);
                 app.innerHTML = previousMarkup;
             };
 
             try {
-                if (engine.finishTimer !== null && engine.finishTimer !== undefined) {
-                    clearTimeout(engine.finishTimer);
-                }
+                if (engine.finishTimer !== null && engine.finishTimer !== undefined) clearTimeout(engine.finishTimer);
+                if (engine.mismatchTimer !== null && engine.mismatchTimer !== undefined) clearTimeout(engine.mismatchTimer);
                 engine.activity = data.activity || activity;
                 engine.cards = JSON.parse(JSON.stringify(data.cards));
                 engine.firstCard = null;
@@ -1233,18 +1239,36 @@ const ActivitySessionManager = {
                     Number(data.totalPairs) > 0;
                 engine.finishDueAt = engine.finishPending && Number.isFinite(Number(data.finishDueAt))
                     ? Number(data.finishDueAt) : null;
+                engine.mismatchPending = data.mismatchPending === true &&
+                    !engine.finishPending && data.lockBoard === true &&
+                    data.firstCardId !== null && data.firstCardId !== undefined &&
+                    data.secondCardId !== null && data.secondCardId !== undefined;
+                engine.mismatchDueAt = engine.mismatchPending && Number.isFinite(Number(data.mismatchDueAt))
+                    ? Number(data.mismatchDueAt) : null;
 
                 // A stable one-card turn is resumable: reconnect the live card
                 // reference from its serialized ID rather than persisting an object pointer.
                 // Older snapshots without firstCardId are normalized so they cannot leave
                 // an orphaned face-up card that the engine cannot recognize.
                 const hasPendingFinish = engine.finishPending;
-                const hasPendingSecondCard = !hasPendingFinish &&
+                const hasPendingMismatch = engine.mismatchPending;
+                const hasPendingSecondCard = !hasPendingFinish && !hasPendingMismatch &&
                     (data.lockBoard === true || data.secondCardId !== null && data.secondCardId !== undefined);
                 if (hasPendingFinish) {
                     engine.cards.forEach(card => {
                         if (!card.matched) throw new Error("Pending Memory finish contains an unmatched card");
                     });
+                    engine.lockBoard = true;
+                } else if (hasPendingMismatch) {
+                    engine.firstCard = engine.cards.find(card => String(card.id) === String(data.firstCardId)) || null;
+                    engine.secondCard = engine.cards.find(card => String(card.id) === String(data.secondCardId)) || null;
+                    if (!engine.firstCard || !engine.secondCard ||
+                        engine.firstCard === engine.secondCard ||
+                        engine.firstCard.matched || engine.secondCard.matched ||
+                        !engine.firstCard.flipped || !engine.secondCard.flipped) {
+                        rollback();
+                        return false;
+                    }
                     engine.lockBoard = true;
                 } else if (hasPendingSecondCard) {
                     engine.cards.forEach(card => {
