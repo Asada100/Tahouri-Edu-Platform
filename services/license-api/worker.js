@@ -421,6 +421,226 @@ async function importStudentProfiles(env, profiles) {
   return { imported: imported.length, alreadyRegistered, total: normalized.length };
 }
 
+
+const GUARDIAN_OTP_TTL_MS = 2 * 60 * 1000;
+const GUARDIAN_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const GUARDIAN_COOKIE_NAME = "tahouri_guardian_session";
+const GUARDIAN_OTP_RATE_WINDOW_MS = 15 * 60 * 1000;
+const GUARDIAN_OTP_IP_LIMIT = 10;
+const GUARDIAN_OTP_CONTACT_LIMIT = 5;
+
+function normalizeGuardianContact(type, value) {
+  const raw = bounded(value, 254, "راه ارتباطی");
+  if (type === "email") {
+    const normalized = raw.toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(normalized)) {
+      throw Object.assign(new Error("نشانی ایمیل معتبر نیست."), { status: 400 });
+    }
+    return { normalized, display: raw };
+  }
+  if (type !== "mobile") throw Object.assign(new Error("نوع راه ارتباطی معتبر نیست."), { status: 400 });
+  let normalized = raw.replace(/[\s()-]/g, "");
+  if (/^09\d{9}$/.test(normalized)) normalized = "+98" + normalized.slice(1);
+  else if (/^0098\d{10}$/.test(normalized)) normalized = "+" + normalized.slice(2);
+  else if (/^98\d{10}$/.test(normalized)) normalized = "+" + normalized;
+  if (!/^\+[1-9]\d{7,14}$/.test(normalized)) {
+    throw Object.assign(new Error("شمارهٔ همراه معتبر نیست."), { status: 400 });
+  }
+  return { normalized, display: raw };
+}
+async function hmacGuardianCode(secret, challengeId, code) {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret),
+    { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const bytes = await crypto.subtle.sign("HMAC", key,
+    new TextEncoder().encode(challengeId + ":" + code));
+  return [...new Uint8Array(bytes)].map(x => x.toString(16).padStart(2, "0")).join("");
+}
+function guardianOtpCookie(token, maxAge) {
+  return GUARDIAN_COOKIE_NAME + "=" + token +
+    "; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=" + maxAge;
+}
+async function guardianRequestRateLimited(env, ipHash, contactId = null) {
+  const since = new Date(Date.now() - GUARDIAN_OTP_RATE_WINDOW_MS).toISOString();
+  const ipCount = await env.DB.prepare(
+    "SELECT COUNT(*) AS count FROM otp_challenges WHERE request_ip_hash = ? AND created_at >= ?"
+  ).bind(ipHash, since).first();
+  if (Number(ipCount?.count || 0) >= GUARDIAN_OTP_IP_LIMIT) return true;
+  if (contactId) {
+    const contactCount = await env.DB.prepare(
+      "SELECT COUNT(*) AS count FROM otp_challenges WHERE contact_id = ? AND created_at >= ?"
+    ).bind(contactId, since).first();
+    if (Number(contactCount?.count || 0) >= GUARDIAN_OTP_CONTACT_LIMIT) return true;
+  }
+  return false;
+}
+async function deliverGuardianOtp(env, destination, type, challengeId, code) {
+  const delivery = env.GUARDIAN_OTP_DELIVERY;
+  if (!delivery || typeof delivery.fetch !== "function") {
+    throw Object.assign(new Error("درگاه آزمایشی ارسال کد تأیید پیکربندی نشده است."), { status: 503 });
+  }
+  const response = await delivery.fetch(new Request("https://guardian-otp-delivery.invalid/send", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ destination, channel: type, challengeId, code })
+  }));
+  if (!response || !response.ok) {
+    throw Object.assign(new Error("ارسال کد تأیید انجام نشد."), { status: 503 });
+  }
+}
+async function requestGuardianOtp(request, env, headers, registration) {
+  const origin = request.headers.get("Origin");
+  if (!origin || !allowedOrigin(request, env)) return error("مبدأ درخواست مجاز نیست.", 403, headers);
+  const contentType = String(request.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
+  if (contentType !== "application/json") return error("نوع محتوای درخواست باید application/json باشد.", 415, headers);
+  const secret = String(env.GUARDIAN_OTP_HMAC_SECRET || "");
+  if (secret.length < 32) return error("کلید امن OTP در Worker تعریف نشده است.", 503, headers);
+  if (!env.GUARDIAN_OTP_DELIVERY || typeof env.GUARDIAN_OTP_DELIVERY.fetch !== "function") {
+    return error("درگاه ارسال OTP در Worker تعریف نشده است.", 503, headers);
+  }
+  const body = await bodyJson(request);
+  const type = String(body.contactType || "mobile").trim().toLowerCase();
+  const contact = normalizeGuardianContact(type, body.contact);
+  const ipHash = await sha256(request.headers.get("CF-Connecting-IP") || "unknown");
+  const existing = await env.DB.prepare(
+    "SELECT c.contact_id AS contactId, c.guardian_account_id AS guardianAccountId, c.status AS contactStatus, g.status AS guardianStatus " +
+    "FROM guardian_contacts c JOIN guardian_accounts g ON g.guardian_account_id = c.guardian_account_id " +
+    "WHERE c.contact_type = ? AND c.normalized_value = ? ORDER BY CASE WHEN c.status = 'verified' THEN 0 ELSE 1 END LIMIT 1"
+  ).bind(type, contact.normalized).first();
+
+  // Sign-in requests for unknown contacts have the same public response as known contacts.
+  if (!registration && (!existing || existing.contactStatus !== "verified" || existing.guardianStatus !== "active")) {
+    return json({ ok: true, accepted: true, message: "اگر حساب واجد شرایطی وجود داشته باشد، کد تأیید ارسال می‌شود." }, 202, headers);
+  }
+  if (existing && existing.guardianStatus !== "active") {
+    return json({ ok: true, accepted: true, message: "اگر حساب واجد شرایطی وجود داشته باشد، کد تأیید ارسال می‌شود." }, 202, headers);
+  }
+  if (!registration && existing && await guardianRequestRateLimited(env, ipHash, existing.contactId)) {
+    return error("درخواست‌های کد تأیید بیش از حد مجاز است.", 429, headers);
+  }
+
+  let guardianAccountId = existing?.guardianAccountId || "";
+  let contactId = existing?.contactId || "";
+  let purpose = existing?.contactStatus === "verified" ? "sign_in" : "registration";
+  const now = nowIso();
+  if (!existing) {
+    if (!registration) return json({ ok: true, accepted: true, message: "اگر حساب واجد شرایطی وجود داشته باشد، کد تأیید ارسال می‌شود." }, 202, headers);
+    if (await guardianRequestRateLimited(env, ipHash)) return error("درخواست‌های کد تأیید بیش از حد مجاز است.", 429, headers);
+    const fullName = bounded(body.fullName, 160, "نام سرپرست");
+    guardianAccountId = "gua_" + crypto.randomUUID();
+    contactId = "gct_" + crypto.randomUUID();
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO guardian_accounts (guardian_account_id, full_name, status, created_at, updated_at) VALUES (?, ?, 'active', ?, ?)").bind(guardianAccountId, fullName, now, now),
+      env.DB.prepare("INSERT INTO guardian_contacts (contact_id, guardian_account_id, contact_type, normalized_value, display_value, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'pending', ?, ?)").bind(contactId, guardianAccountId, type, contact.normalized, contact.display, now, now)
+    ]);
+    purpose = "registration";
+  } else if (registration && existing.contactStatus !== "verified") {
+    // A retry reuses the pending account/contact rather than creating duplicates.
+    guardianAccountId = existing.guardianAccountId;
+    contactId = existing.contactId;
+    purpose = "registration";
+  } else if (registration && existing.contactStatus === "verified") {
+    purpose = "sign_in";
+  }
+
+  if (await guardianRequestRateLimited(env, ipHash, contactId)) {
+    return error("درخواست‌های کد تأیید بیش از حد مجاز است.", 429, headers);
+  }
+  const challengeId = "otp_" + crypto.randomUUID();
+  const code = String(crypto.getRandomInt ? crypto.getRandomInt(0, 1000000) : Math.floor(Math.random() * 1000000)).padStart(6, "0");
+  const expiresAt = new Date(Date.now() + GUARDIAN_OTP_TTL_MS).toISOString();
+  const codeHash = await hmacGuardianCode(secret, challengeId, code);
+  await env.DB.prepare(
+    "INSERT INTO otp_challenges (challenge_id, guardian_account_id, contact_id, purpose, code_hash, created_at, expires_at, failed_attempts, max_attempts, request_ip_hash, delivery_provider) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 5, ?, 'test-binding')"
+  ).bind(challengeId, guardianAccountId, contactId, purpose, codeHash, now, expiresAt, ipHash).run();
+  try {
+    await deliverGuardianOtp(env, contact.normalized, type, challengeId, code);
+  } catch (e) {
+    await env.DB.prepare("UPDATE otp_challenges SET consumed_at = ? WHERE challenge_id = ? AND consumed_at IS NULL")
+      .bind(nowIso(), challengeId).run();
+    throw e;
+  }
+  return json({ ok: true, accepted: true, challengeId,
+    expiresInSeconds: 120, message: "اگر حساب واجد شرایطی وجود داشته باشد، کد تأیید ارسال می‌شود." }, 202, headers);
+}
+async function verifyGuardianOtp(request, env, headers) {
+  const origin = request.headers.get("Origin");
+  if (!origin || !allowedOrigin(request, env)) return error("مبدأ درخواست مجاز نیست.", 403, headers);
+  const contentType = String(request.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
+  if (contentType !== "application/json") return error("نوع محتوای درخواست باید application/json باشد.", 415, headers);
+  const secret = String(env.GUARDIAN_OTP_HMAC_SECRET || "");
+  if (secret.length < 32) return error("کلید امن OTP در Worker تعریف نشده است.", 503, headers);
+  const body = await bodyJson(request);
+  const challengeId = bounded(body.challengeId, 80, "challengeId");
+  const code = String(body.code ?? "").trim();
+  if (!/^otp_[0-9a-f-]{36}$/i.test(challengeId) || !/^\d{6}$/.test(code)) {
+    return error("کد تأیید معتبر نیست یا منقضی شده است.", 400, headers);
+  }
+  const row = await env.DB.prepare(
+    "SELECT o.code_hash AS codeHash, o.contact_id AS contactId, o.guardian_account_id AS guardianAccountId, o.expires_at AS expiresAt, o.consumed_at AS consumedAt, o.failed_attempts AS failedAttempts, o.max_attempts AS maxAttempts, c.status AS contactStatus, g.status AS guardianStatus " +
+    "FROM otp_challenges o JOIN guardian_contacts c ON c.contact_id = o.contact_id JOIN guardian_accounts g ON g.guardian_account_id = o.guardian_account_id WHERE o.challenge_id = ?"
+  ).bind(challengeId).first();
+  if (!row || row.consumedAt || Date.parse(row.expiresAt) <= Date.now() ||
+      Number(row.failedAttempts) >= Number(row.maxAttempts || 5) || row.guardianStatus !== "active") {
+    return error("کد تأیید معتبر نیست یا منقضی شده است.", 400, headers);
+  }
+  const suppliedHash = await hmacGuardianCode(secret, challengeId, code);
+  if (!constantTimeEqual(suppliedHash, row.codeHash)) {
+    await env.DB.prepare("UPDATE otp_challenges SET failed_attempts = failed_attempts + 1 WHERE challenge_id = ? AND consumed_at IS NULL AND expires_at > ? AND failed_attempts < 5")
+      .bind(challengeId, nowIso()).run();
+    return error("کد تأیید معتبر نیست یا منقضی شده است.", 400, headers);
+  }
+  const token = randomHex(32);
+  const tokenHash = await sha256(token);
+  const now = nowIso();
+  const expiresAt = new Date(Date.now() + GUARDIAN_SESSION_TTL_MS).toISOString();
+  const results = await env.DB.batch([
+    env.DB.prepare("UPDATE otp_challenges SET consumed_at = ? WHERE challenge_id = ? AND code_hash = ? AND consumed_at IS NULL AND expires_at > ? AND failed_attempts < 5")
+      .bind(now, challengeId, suppliedHash, now),
+    env.DB.prepare("UPDATE guardian_contacts SET status = 'verified', verified_at = COALESCE(verified_at, ?), updated_at = ? WHERE contact_id = ? AND EXISTS (SELECT 1 FROM otp_challenges WHERE challenge_id = ? AND consumed_at = ?)")
+      .bind(now, now, row.contactId, challengeId, now),
+    env.DB.prepare("INSERT INTO guardian_sessions (session_hash, guardian_account_id, contact_id, created_at, expires_at) SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM otp_challenges WHERE challenge_id = ? AND consumed_at = ?) AND EXISTS (SELECT 1 FROM guardian_contacts WHERE contact_id = ? AND status = 'verified')")
+      .bind(tokenHash, row.guardianAccountId, row.contactId, now, expiresAt, challengeId, now, row.contactId)
+  ]);
+  if (!Array.isArray(results) || results.length !== 3 ||
+      Number(results[0]?.meta?.changes || 0) !== 1 ||
+      Number(results[1]?.meta?.changes || 0) !== 1 ||
+      Number(results[2]?.meta?.changes || 0) !== 1) {
+    return error("کد تأیید معتبر نیست یا قبلاً استفاده شده است.", 409, headers);
+  }
+  return json({ ok: true, guardian: { guardianAccountId: row.guardianAccountId },
+    expiresInSeconds: GUARDIAN_SESSION_TTL_MS / 1000 }, 200,
+    { ...headers, "set-cookie": guardianOtpCookie(token, GUARDIAN_SESSION_TTL_MS / 1000) });
+}
+async function requireGuardian(request, env) {
+  const token = parseCookie(request, GUARDIAN_COOKIE_NAME);
+  if (!token) return null;
+  const tokenHash = await sha256(token);
+  return await env.DB.prepare(
+    "SELECT g.guardian_account_id AS guardianAccountId, g.full_name AS fullName, c.contact_type AS contactType, c.display_value AS contact " +
+    "FROM guardian_sessions s JOIN guardian_accounts g ON g.guardian_account_id = s.guardian_account_id " +
+    "JOIN guardian_contacts c ON c.contact_id = s.contact_id " +
+    "WHERE s.session_hash = ? AND s.revoked_at IS NULL AND s.expires_at > ? AND g.status = 'active' AND c.status = 'verified'"
+  ).bind(tokenHash, nowIso()).first();
+}
+async function guardianSessionRoute(request, env, url, headers) {
+  if (request.method === "POST" && url.pathname === "/api/guardians/logout") {
+    const token = parseCookie(request, GUARDIAN_COOKIE_NAME);
+    if (token) await env.DB.prepare("UPDATE guardian_sessions SET revoked_at = ? WHERE session_hash = ? AND revoked_at IS NULL")
+      .bind(nowIso(), await sha256(token)).run();
+    return json({ ok: true }, 200, { ...headers, "set-cookie": guardianOtpCookie("", 0) });
+  }
+  const guardian = await requireGuardian(request, env);
+  if (!guardian) return error("نشست سرپرست معتبر نیست.", 401, headers);
+  if (request.method === "GET" && url.pathname === "/api/guardians/session") {
+    const students = await listRows(env,
+      "SELECT student_id AS studentId, relationship FROM guardian_student_links WHERE guardian_account_id = ? AND status = 'active' ORDER BY created_at",
+      guardian.guardianAccountId);
+    return json({ ok: true, guardian: { guardianAccountId: guardian.guardianAccountId,
+      fullName: guardian.fullName, contactType: guardian.contactType, contact: guardian.contact }, students }, 200, headers);
+  }
+  return error("مسیر حساب سرپرست پیدا نشد.", 404, headers);
+}
+
 async function adminRoute(request, env, url, headers) {
   const path = url.pathname;
 
@@ -773,6 +993,18 @@ export default {
       }
       if (url.pathname === "/api/health" && request.method === "GET")
         return await health(env, headers, requestId);
+      if (url.pathname === "/api/guardians/register" && request.method === "POST")
+        return await requestGuardianOtp(request, env, headers, true);
+      if (url.pathname === "/api/guardians/otp/request" && request.method === "POST")
+        return await requestGuardianOtp(request, env, headers, false);
+      if (url.pathname === "/api/guardians/otp/verify" && request.method === "POST")
+        return await verifyGuardianOtp(request, env, headers);
+      if (url.pathname.startsWith("/api/guardians/")) {
+        if (url.pathname === "/api/guardians/session" && request.method === "GET" ||
+            url.pathname === "/api/guardians/logout" && request.method === "POST")
+          return await guardianSessionRoute(request, env, url, headers);
+        return error("مسیر حساب سرپرست پیدا نشد.", 404, headers);
+      }
       if (url.pathname === "/api/students/register")
         return json({ ok: false, code: "enrollment_requires_admin",
           message: "ثبت عمومی پروفایل غیرفعال است؛ ورود پروفایل باید از پنل مدیریت انجام شود." }, 410, headers);
