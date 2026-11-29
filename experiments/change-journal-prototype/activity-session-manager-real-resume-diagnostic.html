@@ -111,7 +111,7 @@ try{
    "the saved activity is restored from the exit snapshot and becomes playable again");
  window.SaveManager.remove(key);
  document.querySelector("#summary").textContent="PASS — "+report.length+"/9 actual runtime transaction assertions";
- window.__activitySessionResumeDiagnostic={total:7,reproduced:report.length,results:report};
+ window.__activitySessionResumeDiagnostic={total:9,reproduced:report.length,results:report};
 }catch(error){
  engine.restoreSession=originalRestore;window.SaveManager.writeRaw=originalWrite;window.SaveManager.readRaw=originalRead;
  document.querySelector("#summary").textContent="FAIL — "+error.message;
@@ -192,7 +192,7 @@ try{
    "the saved activity is restored from the exit snapshot and becomes playable again");
  window.SaveManager.remove(key);
  document.querySelector("#summary").textContent="PASS — "+(window.__activitySessionResumeDiagnostic.reproduced+report.length)+"/15 actual runtime transaction assertions";
- window.__dictationResumeDiagnostic={total:6,reproduced:report.length,results:report};
+ window.__dictationResumeDiagnostic={total:8,reproduced:report.length,results:report};
 }catch(error){
  engine.restoreSession=originalRestore;window.DictationScreen.render=originalRender;window.SaveManager.writeRaw=originalWrite;window.SaveManager.readRaw=originalRead;manager.installExitControl=originalInstall;
  document.querySelector("#summary").textContent="FAIL — "+error.message;
@@ -266,7 +266,7 @@ try{
    "the saved activity is restored from the exit snapshot and becomes playable again");
  window.SaveManager.remove(key);
  document.querySelector("#summary").textContent="PASS — "+(window.__activitySessionResumeDiagnostic.reproduced+window.__dictationResumeDiagnostic.reproduced+report.length)+"/24 actual runtime transaction assertions";
- window.__quizResumeDiagnostic={total:5,reproduced:report.length,results:report};
+ window.__quizResumeDiagnostic={total:7,reproduced:report.length,results:report};
 }catch(error){
  window.SaveManager.writeRaw=originalWrite;window.SaveManager.readRaw=originalRead;manager.installExitControl=originalInstall;
  document.querySelector("#summary").textContent="FAIL — "+error.message;
