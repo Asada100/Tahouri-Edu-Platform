@@ -27,7 +27,7 @@ const tables = db.prepare("SELECT name FROM sqlite_master WHERE type='table'").a
 for (const name of ["guardian_accounts", "guardian_contacts", "guardian_student_links", "otp_challenges"]) {
   assert.ok(tables.includes(name), `Missing table: ${name}`);
 }
-assert.equal(db.prepare("SELECT version FROM schema_migrations WHERE version=6").get()?.version, 15);
+assert.equal(db.prepare("SELECT version FROM schema_migrations WHERE version=6").get()?.version, 6);
 assert.equal(db.prepare("SELECT full_name FROM student_accounts WHERE student_id='student-existing'").get()?.full_name, "Student Existing");
 assert.equal(db.prepare("SELECT student_id FROM licenses WHERE license_id='license-existing'").get()?.student_id, "student-existing");
 
