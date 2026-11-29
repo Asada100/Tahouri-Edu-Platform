@@ -8,7 +8,7 @@ const crypto = require("node:crypto");
 const { DatabaseSync } = require("node:sqlite");
 
 const db = new DatabaseSync(":memory:");
-for (const file of ["migrations/0001_initial_schema.sql", "migrations/0002_admin_login_attempts.sql", "migrations/0003_activation_integrity_indexes.sql", "migrations/0004_student_accounts.sql", "migrations/0005_student_activation_status.sql", "migrations/0006_guardian_accounts_and_otp.sql", "migrations/0007_guardian_sessions.sql", "migrations/0008_guardian_student_invitations.sql"]) {
+for (const file of ["migrations/0001_initial_schema.sql", "migrations/0002_admin_login_attempts.sql", "migrations/0003_activation_integrity_indexes.sql", "migrations/0004_student_accounts.sql", "migrations/0005_student_activation_status.sql", "migrations/0006_guardian_accounts_and_otp.sql", "migrations/0007_guardian_sessions.sql", "migrations/0008_guardian_student_invitations.sql", "migrations/0009_guardian_pending_contact_unique.sql"]) {
     db.exec(fs.readFileSync(path.join(__dirname, file), "utf8"));
 }
 
@@ -64,7 +64,7 @@ async function request(worker, env, pathName, method, body, origin = "https://as
 
 async function main() {
     const migrations = db.prepare("SELECT MAX(version) AS version FROM schema_migrations").get();
-    assert.equal(Number(migrations.version), 8, "D1 migrations must create the version-8 guardian invitation schema.");
+    assert.equal(Number(migrations.version), 9, "D1 migrations must create the version-9 guardian contact uniqueness schema.");
 
     const pair = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
     const privatePem = pair.privateKey.export({ type: "pkcs8", format: "pem" });
@@ -218,6 +218,26 @@ async function main() {
     }, "https://asada100.github.io", rateLimitIp);
     assert.equal(fourthOtpRequest.status, 429,
         "The fourth OTP request for the same contact must be rate limited.");
+
+    // Simultaneous first-time requests for one mobile must not create duplicate guardian accounts.
+    const concurrentMobile = "09120004567";
+    const concurrentRequests = await Promise.all([
+        request(worker, env, "/api/guardians/otp/request", "POST", {
+            fullName: "Concurrent Guardian A", mobile: concurrentMobile
+        }, "https://asada100.github.io", "203.0.113.91"),
+        request(worker, env, "/api/guardians/otp/request", "POST", {
+            fullName: "Concurrent Guardian B", mobile: concurrentMobile
+        }, "https://asada100.github.io", "203.0.113.92")
+    ]);
+    const concurrentStatuses = concurrentRequests.map(response => response.status).sort((a, b) => a - b);
+    assert.deepEqual(concurrentStatuses, [202, 409],
+        "Only one simultaneous first-time OTP request may create a pending guardian contact.");
+    assert.equal(Number(db.prepare(
+        "SELECT COUNT(*) AS n FROM guardian_contacts WHERE contact_type = 'mobile' AND normalized_value = '+989120004567' AND status = 'pending'"
+    ).get().n), 1, "Concurrent registration must leave exactly one pending contact.");
+    assert.equal(Number(db.prepare(
+        "SELECT COUNT(*) AS n FROM guardian_accounts WHERE guardian_account_id IN (SELECT guardian_account_id FROM guardian_contacts WHERE normalized_value = '+989120004567')"
+    ).get().n), 1, "A losing concurrent registration must not leave an orphan guardian account.");
 
     // Guardian OTP is available only through the explicit non-production test delivery adapter.
     const accountsBeforeDisabledDelivery = Number(db.prepare("SELECT COUNT(*) AS n FROM guardian_accounts").get().n);
