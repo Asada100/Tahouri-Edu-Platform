@@ -59,6 +59,10 @@ jobs:
         working-directory: services/license-api
         run: npm run migration-test
 
+      - name: Guardian account schema regression test
+        working-directory: services/license-api
+        run: npm run guardian-schema-test
+
       - name: Backup and recovery checks
         working-directory: services/license-api
         run: npm run backup-recovery-test
