@@ -10,8 +10,11 @@
 
     function apiBase() {
         const cfg = window.TahouriServiceConfig || {};
-        if (!cfg.enabled || !cfg.apiBaseUrl) throw new Error("سرویس طهوری در دسترس نیست.");
-        const base = String(cfg.apiBaseUrl);
+        // Guardian traffic must use an explicitly configured endpoint.
+        // Never fall back to the production license API URL.
+        if (!cfg.enabled || !cfg.guardianApiBaseUrl) throw new Error("نشانی سرویس والد برای این محیط تنظیم نشده است.");
+        const base = String(cfg.guardianApiBaseUrl);
+        if (!/^https:\/\//i.test(base)) throw new Error("نشانی سرویس والد باید HTTPS باشد.");
         return base.endsWith("/") ? base.slice(0, -1) : base;
     }
 
