@@ -104,5 +104,7 @@ jobs:
 
       - name: Guardian account schema regression test
         run: npm run guardian-schema-test
+      - name: Guardian invitation issuance and revocation API test
+        run: npm run guardian-invitation-api-test
       - name: Backup and recovery verification
         run: npm run backup-recovery-test
