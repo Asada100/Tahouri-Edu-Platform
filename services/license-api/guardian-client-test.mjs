@@ -17,7 +17,7 @@ const sandbox = {
   window: {
     TahouriServiceConfig: {
       enabled: true,
-      apiBaseUrl: "https://example.workers.dev/api"
+      apiBaseUrl: "https://tahouri-license-api.asadtahouri1986.workers.dev/api"
     }
   },
   AbortController,
@@ -39,7 +39,15 @@ vm.runInNewContext(
 
 const client = sandbox.window.TahouriGuardianClient;
 assert.ok(client, "Guardian client must register on window");
+await assert.rejects(
+  client.requestOtp("والد آزمایشی", "09120000000"),
+  /نشانی سرویس والد برای این محیط تنظیم نشده است/,
+  "Guardian client must not fall back to the production license API endpoint"
+);
+assert.equal(calls.length, 0, "No request may be sent without an explicit guardian endpoint");
+sandbox.window.TahouriServiceConfig.guardianApiBaseUrl = "https://tahouri-guardian-preview-20261130.asadtahouri1986.workers.dev/api";
 const otp = await client.requestOtp("والد آزمایشی", "09120000000");
+assert.match(calls[0].url, /^https:\/\/tahouri-guardian-preview-20261130\.asadtahouri1986\.workers\.dev\/api\//);
 assert.equal(otp.challengeId, "otp_test");
 assert.deepEqual(JSON.parse(calls[0].options.body), {
   fullName: "والد آزمایشی",
