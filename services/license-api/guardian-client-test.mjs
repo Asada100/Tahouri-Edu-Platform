@@ -40,7 +40,7 @@ vm.runInNewContext(
 const client = sandbox.window.TahouriGuardianClient;
 assert.ok(client, "Guardian client must register on window");
 await assert.rejects(
-  client.requestOtp("والد آزمایشی", "09120000000"),
+  async () => client.requestOtp("والد آزمایشی", "09120000000"),
   /نشانی سرویس والد برای این محیط تنظیم نشده است/,
   "Guardian client must not fall back to the production license API endpoint"
 );
