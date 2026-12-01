@@ -41,7 +41,7 @@ try {
         }];
         return { ok: true };
       },
-      logout: async () => ({ ok: true })
+      logout: async () => { throw new Error("شبکه قطع شد"); }
     };
     window.GuardianScreen.show();
   });
@@ -68,7 +68,7 @@ try {
   await page.locator("#guardianLogout").click();
   await page.locator("#guardianLogin:not([hidden])").waitFor();
   assert.equal(await page.locator("#guardianAccount").isVisible(), false);
-  assert.match(await page.locator("#guardianStatus").innerText(), /خارج شدید/);
+  assert.match(await page.locator("#guardianStatus").innerText(), /لغو نشست در سرور تأیید نشد/);
   assert.deepEqual(pageErrors, [], "Guardian portal must not raise browser runtime errors.");
 
   console.log("PASS: guardian portal browser flow, invitation refresh, logout, and text-only rendering.");
