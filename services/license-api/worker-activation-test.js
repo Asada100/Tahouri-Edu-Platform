@@ -402,6 +402,12 @@ async function main() {
     assert.ok(db.prepare("SELECT revoked_at FROM guardian_sessions WHERE session_hash = ?")
         .get(await sha256(guardianSessionToken)).revoked_at);
 
+    const replayAfterLogout = await worker.fetch(new Request("https://api.example.test/api/guardians/session", {
+        method: "GET",
+        headers: { authorization: "Bearer " + guardianSessionToken, origin: env.APP_ORIGIN }
+    }), env);
+    assert.equal(replayAfterLogout.status, 401,
+        "A revoked guardian bearer token must be rejected by the session endpoint.");
 
     // A guardian link can be created only with a one-time invitation issued by an authenticated admin.
     const linkedStudentId = "student-guardian-link-test";
