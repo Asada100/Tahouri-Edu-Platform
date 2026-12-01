@@ -158,7 +158,7 @@ async function main() {
         .run(new Date(Date.now() - 1000).toISOString(), body.invitation.invitationId);
     } else {
       db.prepare("UPDATE guardian_student_invitations SET consumed_at = ?, consumed_by_guardian_account_id = ? WHERE invitation_id = ?")
-        .run(new Date().toISOString(), "guardian-test-account", body.invitation.invitationId);
+        .run(new Date().toISOString(), "guardian-invitation-test", body.invitation.invitationId);
     }
     const attempt = await request(worker, env, "/api/admin/guardians/invitations/revoke", "POST", {
       invitationId: body.invitation.invitationId
