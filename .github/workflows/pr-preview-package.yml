@@ -4,6 +4,7 @@ on:
   pull_request:
     branches:
       - master
+      - feat/guardian-account-schema-master
       - integration/security-release-gates-117-118-119-20261115
       - fix/integrated-production-public-key-pin-20261116
     types: [opened, synchronize, reopened, ready_for_review]
@@ -30,7 +31,7 @@ jobs:
 
       - name: Package static site for local preview
         run: |
-          zip -r "$RUNNER_TEMP/tahouri-preview.zip" . \
+          zip -r "$RUNNER_TEMP/tahouri-guardian-portal-preview.zip" . \
             -x ".git/*" \
             -x "node_modules/*" \
             -x ".github/*"
@@ -38,7 +39,7 @@ jobs:
       - name: Upload preview package
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: tahouri-even-odd-sum-preview
-          path: ${{ runner.temp }}/tahouri-preview.zip
+          name: tahouri-guardian-portal-preview
+          path: ${{ runner.temp }}/tahouri-guardian-portal-preview.zip
           if-no-files-found: error
           retention-days: 7
