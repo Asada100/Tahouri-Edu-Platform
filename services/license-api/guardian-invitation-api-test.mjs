@@ -1,10 +1,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
-import { createRequire } from "node:module";
 import crypto from "node:crypto";
 
-const require = createRequire(import.meta.url);
 const db = new DatabaseSync(":memory:");
 db.exec("PRAGMA foreign_keys = ON");
 for (const file of [
@@ -145,6 +143,9 @@ async function main() {
     studentId: "student-does-not-exist"
   }, cookie);
   assert.equal(missingStudent.status, 404, "An invitation cannot be issued for a missing student.");
+
+  db.prepare("INSERT INTO guardian_accounts (guardian_account_id, full_name, status, created_at, updated_at) VALUES (?, ?, 'active', ?, ?)")
+    .run("guardian-invitation-test", "والد آزمون دعوت", now, now);
 
   for (const [id, state] of [["expired", "expired"], ["consumed", "consumed"]]) {
     const response = await request(worker, env, "/api/admin/guardians/invitations", "POST", {
