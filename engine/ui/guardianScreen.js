@@ -122,13 +122,19 @@
             };
 
             $("guardianLogout").onclick = async () => {
-                try { await TahouriGuardianClient.logout(); }
-                catch (error) { status(error.message); }
+                let serverLogoutConfirmed = false;
+                try {
+                    await TahouriGuardianClient.logout();
+                    serverLogoutConfirmed = true;
+                } catch (error) {
+                    status("ارتباط با سرویس برقرار نشد؛ لغو نشست در سرور تأیید نشد و ممکن است نشست تا زمان انقضا معتبر بماند.");
+                }
                 $("guardianAccount").hidden = true;
                 $("guardianLogin").hidden = false;
                 $("guardianVerifyArea").hidden = true;
                 this.challengeId = null;
-                status("از حساب والد خارج شدید.");
+                if (serverLogoutConfirmed) status("از حساب والد خارج شدید.");
+                else status("از این دستگاه خارج شدید؛ لغو نشست در سرور تأیید نشد.");
             };
 
             $("guardianBackHome").onclick = () => {
