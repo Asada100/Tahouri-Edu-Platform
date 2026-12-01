@@ -8,7 +8,7 @@ const crypto = require("node:crypto");
 const { DatabaseSync } = require("node:sqlite");
 
 const db = new DatabaseSync(":memory:");
-for (const file of ["migrations/0001_initial_schema.sql", "migrations/0002_admin_login_attempts.sql", "migrations/0003_activation_integrity_indexes.sql", "migrations/0004_student_accounts.sql", "migrations/0005_student_activation_status.sql"]) {
+for (const file of ["migrations/0001_initial_schema.sql", "migrations/0002_admin_login_attempts.sql", "migrations/0003_activation_integrity_indexes.sql", "migrations/0004_student_accounts.sql", "migrations/0005_student_activation_status.sql", "migrations/0006_guardian_accounts_and_otp.sql", "migrations/0007_guardian_sessions.sql", "migrations/0008_guardian_student_invitations.sql", "migrations/0009_guardian_pending_contact_unique.sql"]) {
     db.exec(fs.readFileSync(path.join(__dirname, file), "utf8"));
 }
 
@@ -64,7 +64,7 @@ async function request(worker, env, pathName, method, body, origin = "https://as
 
 async function main() {
     const migrations = db.prepare("SELECT MAX(version) AS version FROM schema_migrations").get();
-    assert.equal(Number(migrations.version), 5, "D1 migrations must create the version-5 student activation-status schema.");
+    assert.equal(Number(migrations.version), 9, "D1 migrations must create the version-9 guardian contact uniqueness schema.");
 
     const pair = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
     const privatePem = pair.privateKey.export({ type: "pkcs8", format: "pem" });
@@ -79,8 +79,424 @@ async function main() {
     const env = {
         DB: D1, LICENSE_PRIVATE_KEY_PEM: privatePem, LICENSE_PUBLIC_KEY_PEM: publicPem,
         ADMIN_PASSWORD: "worker-test-admin-password-strong",
-        ADMIN_ORIGIN: "https://asada100.github.io", APP_ORIGIN: "https://asada100.github.io"
+        ADMIN_ORIGIN: "https://asada100.github.io", APP_ORIGIN: "https://asada100.github.io",
+        GUARDIAN_OTP_TEST_MODE: "true",
+        GUARDIAN_OTP_HMAC_SECRET: "worker-test-guardian-otp-hmac-secret-at-least-32-bytes"
     };
+
+
+    // Real delivery remains disabled unless the explicit production kill-switch is enabled.
+    const gatedEnv = {
+        ...env, GUARDIAN_OTP_TEST_MODE: "false", GUARDIAN_OTP_PROVIDER: "kavenegar",
+        KAVENEGAR_API_KEY: "mock-api-key", KAVENEGAR_OTP_TEMPLATE: "tahouri_test"
+    };
+    const gatedCount = Number(db.prepare("SELECT COUNT(*) AS n FROM guardian_accounts").get().n);
+    const gatedResponse = await request(worker, gatedEnv, "/api/guardians/otp/request", "POST", {
+        fullName: "Gated Guardian", mobile: "09120003333"
+    }, "https://asada100.github.io", "203.0.113.69");
+    assert.equal(gatedResponse.status, 503, "Provider credentials alone must not enable production OTP.");
+    assert.equal(Number(db.prepare("SELECT COUNT(*) AS n FROM guardian_accounts").get().n), gatedCount);
+
+    // The Kavenegar adapter is exercised with a mocked HTTP response; no real SMS is sent.
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = async (url, options) => {
+        assert.equal(String(url), "https://api.kavenegar.com/v1/mock-api-key/verify/lookup.json");
+        assert.equal(options.method, "POST");
+        const parsed = new URL(String(url));
+        assert.equal(parsed.search, "", "Recipient and OTP must never be placed in the request URL.");
+        assert.equal(options.headers["content-type"], "application/x-www-form-urlencoded");
+        const form = new URLSearchParams(options.body);
+        assert.equal(form.get("receptor"), "09120001111");
+        assert.equal(form.get("template"), "tahouri_test");
+        assert.match(form.get("token"), /^\d{6}$/);
+        return new Response(JSON.stringify({
+            return: { status: 200, message: "تایید شد" },
+            entries: { messageid: 987654321, status: 1, statustext: "در صف ارسال" }
+        }), { status: 200, headers: { "content-type": "application/json" } });
+    };
+    try {
+        const providerEnv = {
+            ...env, GUARDIAN_OTP_TEST_MODE: "false", GUARDIAN_OTP_PROVIDER: "kavenegar",
+            KAVENEGAR_API_KEY: "mock-api-key", KAVENEGAR_OTP_TEMPLATE: "tahouri_test",
+            GUARDIAN_OTP_PRODUCTION_ENABLED: "true"
+        };
+        const providerStart = await request(worker, providerEnv, "/api/guardians/otp/request", "POST", {
+            fullName: "Mock Provider Guardian", mobile: "09120001111"
+        }, "https://asada100.github.io", "203.0.113.70");
+        assert.equal(providerStart.status, 202, "Mocked Kavenegar acceptance must return HTTP 202.");
+        const providerBody = await providerStart.json();
+        const providerRecord = db.prepare("SELECT delivery_provider, delivery_reference, code_hash FROM otp_challenges WHERE challenge_id = ?")
+            .get(providerBody.challengeId);
+        assert.equal(providerRecord.delivery_provider, "kavenegar");
+        assert.equal(providerRecord.delivery_reference, "987654321");
+        assert.notEqual(providerRecord.code_hash, providerBody.testCode);
+
+        globalThis.fetch = async () => new Response(JSON.stringify({
+            return: { status: 401, message: "invalid key" }
+        }), { status: 200, headers: { "content-type": "application/json" } });
+        const rejectedStart = await request(worker, providerEnv, "/api/guardians/otp/request", "POST", {
+            fullName: "Rejected Provider Guardian", mobile: "09120002222"
+        }, "https://asada100.github.io", "203.0.113.71");
+        assert.equal(rejectedStart.status, 503, "Provider rejection must fail closed.");
+        const failedRecord = db.prepare("SELECT delivery_provider, expires_at FROM otp_challenges WHERE contact_id = (SELECT contact_id FROM guardian_contacts WHERE normalized_value = '+989120002222') ORDER BY created_at DESC LIMIT 1").get();
+        assert.equal(failedRecord.delivery_provider, "kavenegar_failed");
+        assert.ok(Date.parse(failedRecord.expires_at) <= Date.now(), "Failed delivery challenge must expire immediately.");
+
+        globalThis.fetch = async () => new Response(JSON.stringify({
+            return: { status: 200, message: "تایید شد" }
+        }), { status: 200, headers: { "content-type": "application/json" } });
+        const malformedStart = await request(worker, providerEnv, "/api/guardians/otp/request", "POST", {
+            fullName: "Malformed Provider Guardian", mobile: "09120004444"
+        }, "https://asada100.github.io", "203.0.113.72");
+        assert.equal(malformedStart.status, 503, "A success envelope without a message entry must fail closed.");
+        const malformedRecord = db.prepare("SELECT delivery_provider, expires_at FROM otp_challenges WHERE contact_id = (SELECT contact_id FROM guardian_contacts WHERE normalized_value = '+989120004444') ORDER BY created_at DESC LIMIT 1").get();
+        assert.equal(malformedRecord.delivery_provider, "kavenegar_failed");
+        assert.ok(Date.parse(malformedRecord.expires_at) <= Date.now(), "Malformed provider response must expire its challenge immediately.");
+
+        globalThis.fetch = async () => new Response("upstream unavailable", { status: 502 });
+        const httpFailureStart = await request(worker, providerEnv, "/api/guardians/otp/request", "POST", {
+            fullName: "HTTP Failure Guardian", mobile: "09120005555"
+        }, "https://asada100.github.io", "203.0.113.73");
+        assert.equal(httpFailureStart.status, 503, "Non-2xx provider HTTP responses must fail closed.");
+
+        globalThis.fetch = async () => {
+            const timeoutError = new Error("The operation was aborted due to timeout");
+            timeoutError.name = "TimeoutError";
+            throw timeoutError;
+        };
+        const timeoutStart = await request(worker, providerEnv, "/api/guardians/otp/request", "POST", {
+            fullName: "Provider Timeout Guardian", mobile: "09120006666"
+        }, "https://asada100.github.io", "203.0.113.74");
+        assert.equal(timeoutStart.status, 503, "Provider timeouts must fail closed without exposing provider details.");
+        const timeoutRecord = db.prepare("SELECT delivery_provider, expires_at FROM otp_challenges WHERE contact_id = (SELECT contact_id FROM guardian_contacts WHERE normalized_value = '+989120006666') ORDER BY created_at DESC LIMIT 1").get();
+        assert.equal(timeoutRecord.delivery_provider, "kavenegar_failed");
+        assert.ok(Date.parse(timeoutRecord.expires_at) <= Date.now(), "Timed-out delivery challenge must expire immediately.");
+
+        // Provider authentication failures and malformed JSON must never leave a usable challenge.
+        globalThis.fetch = async () => new Response("invalid credentials", { status: 401 });
+        const authFailureStart = await request(worker, providerEnv, "/api/guardians/otp/request", "POST", {
+            fullName: "Provider Auth Failure Guardian", mobile: "09120007777"
+        }, "https://asada100.github.io", "203.0.113.75");
+        assert.equal(authFailureStart.status, 503, "Provider HTTP 401 must fail closed.");
+
+        globalThis.fetch = async () => new Response("{not-json", {
+            status: 200, headers: { "content-type": "application/json" }
+        });
+        const invalidJsonStart = await request(worker, providerEnv, "/api/guardians/otp/request", "POST", {
+            fullName: "Invalid JSON Guardian", mobile: "09120008888"
+        }, "https://asada100.github.io", "203.0.113.76");
+        assert.equal(invalidJsonStart.status, 503, "Malformed provider JSON must fail closed.");
+        const invalidJsonRecord = db.prepare("SELECT delivery_provider, expires_at FROM otp_challenges WHERE contact_id = (SELECT contact_id FROM guardian_contacts WHERE normalized_value = '+989120008888') ORDER BY created_at DESC LIMIT 1").get();
+        assert.equal(invalidJsonRecord.delivery_provider, "kavenegar_failed");
+        assert.ok(Date.parse(invalidJsonRecord.expires_at) <= Date.now(),
+            "Malformed provider JSON must expire its challenge immediately.");
+
+        globalThis.fetch = async () => new Response(JSON.stringify({
+            return: { status: 200, message: "accepted" },
+            entries: { messageid: null, status: "queued" }
+        }), { status: 200, headers: { "content-type": "application/json" } });
+        const invalidEntryStart = await request(worker, providerEnv, "/api/guardians/otp/request", "POST", {
+            fullName: "Invalid Entry Guardian", mobile: "09120009999"
+        }, "https://asada100.github.io", "203.0.113.77");
+        assert.equal(invalidEntryStart.status, 503,
+            "A provider response without a numeric message ID and numeric status must fail closed.");
+    } finally {
+        globalThis.fetch = originalFetch;
+    }
+
+    // OTP rate limits must apply to repeated requests for the same pending contact.
+    const rateLimitIp = "203.0.113.90";
+    for (let attempt = 1; attempt <= 3; attempt++) {
+        const rateLimitedContact = await request(worker, env, "/api/guardians/otp/request", "POST", {
+            fullName: "Rate Limit Guardian", mobile: "09120001234"
+        }, "https://asada100.github.io", rateLimitIp);
+        assert.equal(rateLimitedContact.status, 202,
+            "The first three OTP requests for a contact should remain within the configured limit.");
+    }
+    const fourthOtpRequest = await request(worker, env, "/api/guardians/otp/request", "POST", {
+        fullName: "Rate Limit Guardian", mobile: "09120001234"
+    }, "https://asada100.github.io", rateLimitIp);
+    assert.equal(fourthOtpRequest.status, 429,
+        "The fourth OTP request for the same contact must be rate limited.");
+
+    // Simultaneous first-time requests for one mobile must not create duplicate guardian accounts.
+    const concurrentMobile = "09120004567";
+    const concurrentRequests = await Promise.all([
+        request(worker, env, "/api/guardians/otp/request", "POST", {
+            fullName: "Concurrent Guardian A", mobile: concurrentMobile
+        }, "https://asada100.github.io", "203.0.113.91"),
+        request(worker, env, "/api/guardians/otp/request", "POST", {
+            fullName: "Concurrent Guardian B", mobile: concurrentMobile
+        }, "https://asada100.github.io", "203.0.113.92")
+    ]);
+    const concurrentStatuses = concurrentRequests.map(response => response.status).sort((a, b) => a - b);
+    assert.deepEqual(concurrentStatuses, [202, 409],
+        "Only one simultaneous first-time OTP request may create a pending guardian contact.");
+    assert.equal(Number(db.prepare(
+        "SELECT COUNT(*) AS n FROM guardian_contacts WHERE contact_type = 'mobile' AND normalized_value = '+989120004567' AND status = 'pending'"
+    ).get().n), 1, "Concurrent registration must leave exactly one pending contact.");
+    assert.equal(Number(db.prepare(
+        "SELECT COUNT(*) AS n FROM guardian_accounts WHERE guardian_account_id IN (SELECT guardian_account_id FROM guardian_contacts WHERE normalized_value = '+989120004567')"
+    ).get().n), 1, "A losing concurrent registration must not leave an orphan guardian account.");
+
+    // Guardian OTP is available only through the explicit non-production test delivery adapter.
+    const accountsBeforeDisabledDelivery = Number(db.prepare("SELECT COUNT(*) AS n FROM guardian_accounts").get().n);
+    const disabledDeliveryEnv = { ...env, GUARDIAN_OTP_TEST_MODE: "false" };
+    const disabledDelivery = await request(worker, disabledDeliveryEnv, "/api/guardians/otp/request", "POST", {
+        fullName: "No Delivery", mobile: "09129990000"
+    });
+    assert.equal(disabledDelivery.status, 503, "Real SMS delivery must remain disabled until a provider is configured.");
+    assert.equal(Number(db.prepare("SELECT COUNT(*) AS n FROM guardian_accounts").get().n), accountsBeforeDisabledDelivery,
+        "A request without a delivery provider must not create a guardian account.");
+
+    const guardianStart = await request(worker, env, "/api/guardians/otp/request", "POST", {
+        fullName: "Guardian OTP Test", mobile: "09121112233"
+    }, "https://asada100.github.io", "203.0.113.61");
+    assert.equal(guardianStart.status, 202, "Test-mode guardian OTP request must be accepted.");
+    const guardianStartBody = await guardianStart.json();
+    assert.equal(guardianStartBody.ok, true);
+    assert.equal(guardianStartBody.expiresInSeconds, 120);
+    assert.match(guardianStartBody.challengeId, /^otp_/);
+    assert.match(guardianStartBody.testCode, /^\d{6}$/);
+    const guardianChallenge = db.prepare("SELECT purpose, code_hash, expires_at, failed_attempts, delivery_provider FROM otp_challenges WHERE challenge_id = ?")
+        .get(guardianStartBody.challengeId);
+    assert.equal(guardianChallenge.purpose, "registration");
+    assert.equal(guardianChallenge.delivery_provider, "test");
+    assert.equal(guardianChallenge.failed_attempts, 0);
+    assert.notEqual(guardianChallenge.code_hash, guardianStartBody.testCode,
+        "The database must store only an HMAC, never the raw OTP.");
+    assert.ok(Date.parse(guardianChallenge.expires_at) - Date.now() <= 120000);
+
+    const wrongGuardianCode = String((Number(guardianStartBody.testCode) + 1) % 1000000).padStart(6, "0");
+    const wrongGuardianVerify = await request(worker, env, "/api/guardians/otp/verify", "POST", {
+        challengeId: guardianStartBody.challengeId, code: wrongGuardianCode
+    }, "https://asada100.github.io", "203.0.113.62");
+    assert.equal(wrongGuardianVerify.status, 400);
+    assert.equal(Number(db.prepare("SELECT failed_attempts FROM otp_challenges WHERE challenge_id = ?")
+        .get(guardianStartBody.challengeId).failed_attempts), 1,
+        "An incorrect OTP must increment the bounded failed-attempt counter.");
+
+    const guardianVerify = await request(worker, env, "/api/guardians/otp/verify", "POST", {
+        challengeId: guardianStartBody.challengeId, code: guardianStartBody.testCode
+    }, "https://asada100.github.io", "203.0.113.63");
+    assert.equal(guardianVerify.status, 200, "A correct unexpired OTP must authenticate the guardian.");
+    const guardianCookie = guardianVerify.headers.get("set-cookie") || "";
+    assert.match(guardianCookie, /^tahouri_guardian_session=/);
+    assert.match(guardianCookie, /HttpOnly/);
+    assert.match(guardianCookie, /Secure/);
+    const guardianSessionToken = guardianCookie.match(/^tahouri_guardian_session=([^;]+)/)?.[1];
+    assert(guardianSessionToken);
+    assert.equal(db.prepare("SELECT consumed_at FROM otp_challenges WHERE challenge_id = ?")
+        .get(guardianStartBody.challengeId).consumed_at !== null, true,
+        "A successful OTP must be consumed exactly once.");
+    assert.equal(db.prepare("SELECT status FROM guardian_contacts WHERE normalized_value = '+989121112233'")
+        .get().status, "verified");
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM guardian_sessions WHERE session_hash = ?")
+        .get(await sha256(guardianSessionToken)).n, 1,
+        "Only a hash of the guardian session token may be stored.");
+
+    const guardianSessionResponse = await worker.fetch(new Request("https://api.example.test/api/guardians/session", {
+        method: "GET", headers: { cookie: "tahouri_guardian_session=" + guardianSessionToken,
+            origin: env.APP_ORIGIN, "cf-connecting-ip": "203.0.113.64" }
+    }), env);
+    assert.equal(guardianSessionResponse.status, 200);
+    assert.deepEqual(await guardianSessionResponse.json(), {
+        ok: true, authenticated: true, guardian: { fullName: "Guardian OTP Test" }
+    });
+
+    const guardianSignInStart = await request(worker, env, "/api/guardians/otp/request", "POST", {
+        fullName: "Name Must Not Be Disclosed", mobile: "+989121112233"
+    }, "https://asada100.github.io", "203.0.113.65");
+    assert.equal(guardianSignInStart.status, 202);
+    const guardianSignInBody = await guardianSignInStart.json();
+    assert.deepEqual(Object.keys(guardianSignInBody).sort(), Object.keys(guardianStartBody).sort(),
+        "New registration and existing-account sign-in must return the same response shape.");
+    assert.equal(db.prepare("SELECT purpose FROM otp_challenges WHERE challenge_id = ?")
+        .get(guardianSignInBody.challengeId).purpose, "sign_in");
+    assert.equal(Number(db.prepare("SELECT COUNT(*) AS n FROM guardian_accounts").get().n), accountsBeforeDisabledDelivery + 1,
+        "A sign-in request for a verified contact must not create a duplicate guardian account.");
+
+    const guardianLogout = await worker.fetch(new Request("https://api.example.test/api/guardians/logout", {
+        method: "POST", headers: { cookie: "tahouri_guardian_session=" + guardianSessionToken,
+            origin: env.APP_ORIGIN, "content-type": "application/json" }
+    }), env);
+    assert.equal(guardianLogout.status, 200);
+    assert.ok(db.prepare("SELECT revoked_at FROM guardian_sessions WHERE session_hash = ?")
+        .get(await sha256(guardianSessionToken)).revoked_at);
+
+
+    // A guardian link can be created only with a one-time invitation issued by an authenticated admin.
+    const linkedStudentId = "student-guardian-link-test";
+    const linkedStudentName = "دانش‌آموز آزمون اتصال";
+    const linkNow = new Date().toISOString();
+    db.prepare("INSERT INTO student_accounts (student_id, full_name, grade_id, status, activation_status, created_at, updated_at) VALUES (?, ?, 'grade6', 'active', 'inactive', ?, ?)")
+        .run(linkedStudentId, linkedStudentName, linkNow, linkNow);
+
+    const guardianLinkSessionToken = "c".repeat(64);
+    const priorGuardianSession = db.prepare("SELECT guardian_account_id, contact_id FROM guardian_sessions WHERE session_hash = ?")
+        .get(await sha256(guardianSessionToken));
+    assert(priorGuardianSession, "Guardian test account must exist before invitation tests.");
+    await db.prepare("INSERT INTO guardian_sessions (session_hash, guardian_account_id, contact_id, created_at, expires_at) VALUES (?, ?, ?, ?, ?)")
+        .run(await sha256(guardianLinkSessionToken), priorGuardianSession.guardian_account_id,
+            priorGuardianSession.contact_id, linkNow, new Date(Date.now() + 3600000).toISOString());
+
+    const adminSessionToken = "a".repeat(64);
+    await db.prepare("INSERT INTO admin_sessions (session_hash, expires_at, created_at) VALUES (?, ?, ?)").run(
+        await sha256(adminSessionToken), Date.now() + 3600000, linkNow
+    );
+    const invitationResponse = await worker.fetch(new Request("https://api.example.test/api/admin/guardians/invitations", {
+        method: "POST",
+        headers: { cookie: "tahouri_admin_session=" + adminSessionToken, origin: env.ADMIN_ORIGIN,
+            "content-type": "application/json" },
+        body: JSON.stringify({ studentId: linkedStudentId })
+    }), env);
+    assert.equal(invitationResponse.status, 201, "Authenticated admin must be able to issue a student invitation.");
+    const invitationBody = await invitationResponse.json();
+    assert.equal(invitationBody.invitation.studentId, linkedStudentId);
+    assert.match(invitationBody.invitation.token, /^[a-f0-9]{64}$/);
+    assert.equal(Date.parse(invitationBody.invitation.expiresAt) - Date.now() <= 86400000, true);
+    const storedInvitation = db.prepare("SELECT token_hash, consumed_at FROM guardian_student_invitations WHERE invitation_id = ?")
+        .get(invitationBody.invitation.invitationId);
+    assert.equal(storedInvitation.token_hash, await sha256(invitationBody.invitation.token),
+        "Only a digest of the invitation token may be stored.");
+    assert.notEqual(storedInvitation.token_hash, invitationBody.invitation.token);
+
+    const adminInvitationList = await worker.fetch(new Request("https://api.example.test/api/admin/guardians/invitations", {
+        headers: { cookie: "tahouri_admin_session=" + adminSessionToken }
+    }), env);
+    assert.equal(adminInvitationList.status, 200);
+    const listedInvitations = await adminInvitationList.json();
+    assert.ok(listedInvitations.invitations.some(item => item.invitationId === invitationBody.invitation.invitationId));
+    assert.equal(JSON.stringify(listedInvitations).includes(invitationBody.invitation.token), false,
+        "The admin invitation listing must never disclose bearer tokens.");
+
+    const revocableInvitationResponse = await worker.fetch(new Request("https://api.example.test/api/admin/guardians/invitations", {
+        method: "POST",
+        headers: { cookie: "tahouri_admin_session=" + adminSessionToken, origin: env.ADMIN_ORIGIN,
+            "content-type": "application/json" },
+        body: JSON.stringify({ studentId: linkedStudentId })
+    }), env);
+    assert.equal(revocableInvitationResponse.status, 201);
+    const revocableInvitation = (await revocableInvitationResponse.json()).invitation;
+    const revokeInvitationResponse = await worker.fetch(new Request("https://api.example.test/api/admin/guardians/invitations/revoke", {
+        method: "POST",
+        headers: { cookie: "tahouri_admin_session=" + adminSessionToken, origin: env.ADMIN_ORIGIN,
+            "content-type": "application/json" },
+        body: JSON.stringify({ invitationId: revocableInvitation.invitationId })
+    }), env);
+    assert.equal(revokeInvitationResponse.status, 200, "An administrator must be able to revoke an unused invitation.");
+    const revokedAccept = await worker.fetch(new Request("https://api.example.test/api/guardians/invitations/accept", {
+        method: "POST",
+        headers: { cookie: "tahouri_guardian_session=" + guardianLinkSessionToken,
+            origin: env.APP_ORIGIN, "content-type": "application/json" },
+        body: JSON.stringify({ invitationToken: revocableInvitation.token })
+    }), env);
+    assert.equal(revokedAccept.status, 400, "A revoked invitation must not be accepted.");
+
+    const adminInvitationWithoutSession = await worker.fetch(new Request("https://api.example.test/api/admin/guardians/invitations", {
+        method: "POST", headers: { origin: env.ADMIN_ORIGIN, "content-type": "application/json" },
+        body: JSON.stringify({ studentId: linkedStudentId })
+    }), env);
+    assert.equal(adminInvitationWithoutSession.status, 401,
+        "A guardian invitation must never be issued without an authenticated administrator.");
+
+    const unauthenticatedAccept = await request(worker, env, "/api/guardians/invitations/accept", "POST", {
+        invitationToken: invitationBody.invitation.token
+    });
+    assert.equal(unauthenticatedAccept.status, 401,
+        "A student invitation cannot be accepted without a verified guardian session.");
+
+    const guardianAccept = await worker.fetch(new Request("https://api.example.test/api/guardians/invitations/accept", {
+        method: "POST",
+        headers: { cookie: "tahouri_guardian_session=" + guardianLinkSessionToken,
+            origin: env.APP_ORIGIN, "content-type": "application/json" },
+        body: JSON.stringify({ invitationToken: invitationBody.invitation.token })
+    }), env);
+    assert.equal(guardianAccept.status, 200, "A verified guardian must be able to accept a valid invitation.");
+    assert.deepEqual(await guardianAccept.json(), { ok: true, linked: true, studentId: linkedStudentId });
+    assert.equal(db.prepare("SELECT status FROM guardian_student_links WHERE guardian_account_id = (SELECT guardian_account_id FROM guardian_sessions WHERE session_hash = ?) AND student_id = ?")
+        .get(await sha256(guardianLinkSessionToken), linkedStudentId).status, "active");
+    assert.ok(db.prepare("SELECT consumed_at FROM guardian_student_invitations WHERE invitation_id = ?")
+        .get(invitationBody.invitation.invitationId).consumed_at);
+
+    const reusedInvitation = await worker.fetch(new Request("https://api.example.test/api/guardians/invitations/accept", {
+        method: "POST",
+        headers: { cookie: "tahouri_guardian_session=" + guardianLinkSessionToken,
+            origin: env.APP_ORIGIN, "content-type": "application/json" },
+        body: JSON.stringify({ invitationToken: invitationBody.invitation.token })
+    }), env);
+    assert.equal(reusedInvitation.status, 400, "A consumed invitation must not be reusable.");
+
+    const guardianStudents = await worker.fetch(new Request("https://api.example.test/api/guardians/students", {
+        method: "GET", headers: { cookie: "tahouri_guardian_session=" + guardianLinkSessionToken }
+    }), env);
+    assert.equal(guardianStudents.status, 200);
+    const guardianStudentsBody = await guardianStudents.json();
+    assert.equal(guardianStudentsBody.students.length, 1);
+    assert.equal(guardianStudentsBody.students[0].studentId, linkedStudentId);
+    assert.equal(guardianStudentsBody.students[0].fullName, linkedStudentName);
+
+    // A second verified guardian must not see the first guardian's linked students.
+    const isolatedGuardianId = "guardian-isolation-test";
+    const isolatedContactId = "contact-isolation-test";
+    const isolatedSessionToken = "d".repeat(64);
+    await db.prepare("INSERT INTO guardian_accounts (guardian_account_id, full_name, status, created_at, updated_at) VALUES (?, ?, 'active', ?, ?)")
+        .run(isolatedGuardianId, "Guardian Isolation Test", linkNow, linkNow);
+    await db.prepare("INSERT INTO guardian_contacts (contact_id, guardian_account_id, contact_type, normalized_value, display_value, status, verified_at, created_at, updated_at) VALUES (?, ?, 'mobile', ?, ?, 'verified', ?, ?, ?)")
+        .run(isolatedContactId, isolatedGuardianId, "+989120009876", "09120009876", linkNow, linkNow, linkNow);
+    await db.prepare("INSERT INTO guardian_sessions (session_hash, guardian_account_id, contact_id, created_at, expires_at) VALUES (?, ?, ?, ?, ?)")
+        .run(await sha256(isolatedSessionToken), isolatedGuardianId, isolatedContactId, linkNow, new Date(Date.now() + 3600000).toISOString());
+    const isolatedGuardianStudents = await worker.fetch(new Request("https://api.example.test/api/guardians/students", {
+        method: "GET", headers: { cookie: "tahouri_guardian_session=" + isolatedSessionToken }
+    }), env);
+    assert.equal(isolatedGuardianStudents.status, 200);
+    assert.deepEqual((await isolatedGuardianStudents.json()).students, [],
+        "A different verified guardian must not see another guardian's student links.");
+
+    // Two guardians racing to accept one invitation must produce exactly one link and one success.
+    const raceStudentId = "student-guardian-invitation-race";
+    await db.prepare("INSERT INTO student_accounts (student_id, full_name, grade_id, status, activation_status, created_at, updated_at) VALUES (?, ?, 'grade6', 'active', 'inactive', ?, ?)")
+        .run(raceStudentId, "دانش‌آموز آزمون رقابت دعوت‌نامه", linkNow, linkNow);
+    const raceInvitationResponse = await worker.fetch(new Request("https://api.example.test/api/admin/guardians/invitations", {
+        method: "POST",
+        headers: { cookie: "tahouri_admin_session=" + adminSessionToken, origin: env.ADMIN_ORIGIN,
+            "content-type": "application/json" },
+        body: JSON.stringify({ studentId: raceStudentId })
+    }), env);
+    assert.equal(raceInvitationResponse.status, 201);
+    const raceInvitation = (await raceInvitationResponse.json()).invitation;
+    const raceAcceptRequests = [guardianLinkSessionToken, isolatedSessionToken].map(sessionToken =>
+        worker.fetch(new Request("https://api.example.test/api/guardians/invitations/accept", {
+            method: "POST",
+            headers: { cookie: "tahouri_guardian_session=" + sessionToken,
+                origin: env.APP_ORIGIN, "content-type": "application/json" },
+            body: JSON.stringify({ invitationToken: raceInvitation.token })
+        }), env));
+    const raceAcceptResponses = await Promise.all(raceAcceptRequests);
+    assert.deepEqual(raceAcceptResponses.map(response => response.status).sort((a, b) => a - b), [200, 400],
+        "Exactly one guardian may win a concurrent invitation acceptance.");
+    assert.equal(Number(db.prepare("SELECT COUNT(*) AS n FROM guardian_student_links WHERE student_id = ? AND status = 'active'")
+        .get(raceStudentId).n), 1, "A concurrent invitation acceptance must create exactly one active guardian link.");
+    const raceConsumedBy = db.prepare("SELECT consumed_by_guardian_account_id FROM guardian_student_invitations WHERE invitation_id = ?")
+        .get(raceInvitation.invitationId).consumed_by_guardian_account_id;
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM guardian_student_links WHERE student_id = ? AND guardian_account_id = ? AND status = 'active'")
+        .get(raceStudentId, raceConsumedBy).n, 1,
+        "The only active link must belong to the guardian who consumed the invitation.");
+
+    const expiredToken = "b".repeat(64);
+    const expiredInvitationId = "gsi_expired_test";
+    await db.prepare("INSERT INTO guardian_student_invitations (invitation_id, student_id, token_hash, created_by, created_at, expires_at) VALUES (?, ?, ?, 'admin', ?, ?)")
+        .run(expiredInvitationId, linkedStudentId, await sha256(expiredToken), linkNow,
+            new Date(Date.now() - 1000).toISOString());
+    const expiredAccept = await worker.fetch(new Request("https://api.example.test/api/guardians/invitations/accept", {
+        method: "POST",
+        headers: { cookie: "tahouri_guardian_session=" + guardianLinkSessionToken,
+            origin: env.APP_ORIGIN, "content-type": "application/json" },
+        body: JSON.stringify({ invitationToken: expiredToken })
+    }), env);
+    assert.equal(expiredAccept.status, 400, "An expired invitation must not create a guardian-student link.");
+    assert.equal(db.prepare("SELECT consumed_at FROM guardian_student_invitations WHERE invitation_id = ?")
+        .get(expiredInvitationId).consumed_at, null);
 
     const adminPage = await worker.fetch(new Request("https://api.example.test/admin"), env);
     assert.equal(adminPage.status, 200, "Cloudflare admin page must remain reachable.");
@@ -306,7 +722,7 @@ async function main() {
         headers: { "origin": env.ADMIN_ORIGIN, "cookie": adminCookie }
     }), env);
     assert.equal(listedStudents.status, 200);
-    assert.equal((await listedStudents.json()).students.length, 4, "Only the four administrator-imported profiles should appear; public enrollment must not create accounts.");
+    assert.equal((await listedStudents.json()).students.length, 6, "Four administrator-imported profiles plus the guardian-link and invitation-race fixtures should appear; public enrollment must not create accounts.");
 
     const bulkCodeCountBefore = Number(db.prepare("SELECT COUNT(*) AS count FROM activation_codes").get().count);
     const bulkCodesResponse = await worker.fetch(new Request("https://api.example.test/api/admin/codes/bulk", {

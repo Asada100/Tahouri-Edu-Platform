@@ -24,6 +24,8 @@
     "client-verifier-test": "node client-entitlement-verifier-test.js",
     "client-profile-activation-test": "node client-profile-activation-test.js",
     "production-readiness-smoke": "node production-readiness-smoke-test.mjs",
-    "production-public-key-pin-test": "node production-public-key-pin-test.mjs"
+    "production-public-key-pin-test": "node production-public-key-pin-test.mjs",
+    "guardian-schema-test": "node guardian-schema-test.mjs",
+    "guardian-invitation-api-test": "node guardian-invitation-api-test.mjs"
   }
 }

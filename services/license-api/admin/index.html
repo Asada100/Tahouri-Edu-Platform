@@ -39,6 +39,17 @@
   </section>
 
   <section class="card">
+    <div class="section-head"><h2>دعوت والد برای اتصال به دانش‌آموز</h2><button class="secondary" data-action="loadGuardianInvitations">به‌روزرسانی دعوت‌نامه‌ها</button></div>
+    <p class="muted">برای دانش‌آموز فعال دعوت‌نامه بسازید. توکن فقط یک‌بار نمایش داده می‌شود؛ آن را امن به والد بدهید. اعتبار دعوت‌نامه ۲۴ ساعت است.</p>
+    <div class="form-row">
+      <select id="guardianInviteStudent"><option value="">انتخاب دانش‌آموز فعال</option></select>
+      <button data-action="createGuardianInvitation">ساخت دعوت‌نامه</button>
+    </div>
+    <div id="guardianInviteOutput" class="code-box" hidden></div>
+    <div id="guardianInvitations"></div>
+  </section>
+
+  <section class="card">
     <h2>صدور گروهی کد فعال‌سازی</h2>
     <p class="muted">همان فایل JSON خروجی پروفایل‌ها را انتخاب کنید. برای هر پروفایل فعال و هنوز فعال‌نشده، دقیقاً یک کد برای پایه فعلی و سال تحصیلی جاری ساخته می‌شود. اگر حتی یک پروفایل قبلاً کد فعال یا مصرف‌شده داشته باشد، هیچ کدی صادر نمی‌شود.</p>
     <label>فایل فهرست پروفایل‌ها (JSON)<input id="bulkProfilesFile" type="file" accept=".json,application/json"></label>
