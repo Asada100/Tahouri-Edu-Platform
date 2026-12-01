@@ -80,6 +80,7 @@ async function main() {
         DB: D1, LICENSE_PRIVATE_KEY_PEM: privatePem, LICENSE_PUBLIC_KEY_PEM: publicPem,
         ADMIN_PASSWORD: "worker-test-admin-password-strong",
         ADMIN_ORIGIN: "https://asada100.github.io", APP_ORIGIN: "https://asada100.github.io",
+        GUARDIAN_PREVIEW_ORIGIN: "http://localhost:8000",
         GUARDIAN_OTP_TEST_MODE: "true",
         GUARDIAN_OTP_HMAC_SECRET: "worker-test-guardian-otp-hmac-secret-at-least-32-bytes"
     };
@@ -262,6 +263,28 @@ async function main() {
     assert.equal(preflight.headers.get("access-control-allow-origin"), "https://asada100.github.io");
     assert.match(preflight.headers.get("access-control-allow-headers") || "", /Authorization/i);
     assert.match(preflight.headers.get("access-control-allow-headers") || "", /Content-Type/i);
+
+    const localPreviewPreflight = await worker.fetch(new Request("https://api.example.test/api/guardians/students", {
+        method: "OPTIONS",
+        headers: {
+            origin: "http://localhost:8000",
+            "access-control-request-method": "GET",
+            "access-control-request-headers": "authorization,content-type"
+        }
+    }), env);
+    assert.equal(localPreviewPreflight.status, 204, "The explicitly configured local preview origin must pass Authorization CORS preflight.");
+    assert.equal(localPreviewPreflight.headers.get("access-control-allow-origin"), "http://localhost:8000");
+
+    const unlistedPreviewPreflight = await worker.fetch(new Request("https://api.example.test/api/guardians/students", {
+        method: "OPTIONS",
+        headers: {
+            origin: "http://localhost:8001",
+            "access-control-request-method": "GET",
+            "access-control-request-headers": "authorization,content-type"
+        }
+    }), env);
+    assert.notEqual(unlistedPreviewPreflight.headers.get("access-control-allow-origin"), "http://localhost:8001",
+        "An unlisted local origin must not be granted CORS access.");
 
     const savedFetchForProductionOtp = globalThis.fetch;
     globalThis.fetch = async (url, options) => {
