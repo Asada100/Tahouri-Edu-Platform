@@ -1,4 +1,4 @@
-// Tahouri Student Progress Sync v1.0
+// Tahouri Student Progress Sync v1.1
 // Device-bound ECDSA proof-of-possession; offline-first and profile-scoped.
 (function () {
  "use strict";
