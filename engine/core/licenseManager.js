@@ -1651,7 +1651,15 @@
             let deviceBinding = null;
             if (window.TahouriStudentProgressSync && typeof window.TahouriStudentProgressSync.prepareActivation === "function") {
                 try { deviceBinding = await window.TahouriStudentProgressSync.prepareActivation(normalizedStudentId); }
-                catch (deviceError) { console.warn("License Manager: Device key preparation unavailable; progress sync will require a later reactivation.", deviceError); }
+                catch (deviceError) {
+                    if (window.TahouriServiceConfig?.mode === "preview") {
+                        return { valid: false, message: "ثبت کلید امن دستگاه برای فعال‌سازی آزمایشی انجام نشد؛ همگام‌سازی آمار فعال نشد." };
+                    }
+                    console.warn("License Manager: Device key preparation unavailable; progress sync will require a later reactivation.", deviceError);
+                }
+            }
+            if (window.TahouriServiceConfig?.mode === "preview" && !deviceBinding) {
+                return { valid: false, message: "برای فعال‌سازی آزمایشی، کلید امن دستگاه لازم است." };
             }
             const response = await window.TahouriLicenseClient.activate({
                 code, gradeId, studentId: normalizedStudentId, installationId, renewalMode,
