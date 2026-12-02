@@ -11,6 +11,8 @@ on:
       - "engine/core/tahouriEntitlementVerifier.js"
       - "engine/core/tahouriServiceConfig.js"
       - "engine/core/guardianClient.js"
+      - "engine/core/tahouriStudentProgressSync.js"
+      - "engine/activity/activityLifecycle.js"
       - "engine/ui/guardianScreen.js"
       - "engine/ui/screen.js"
       - "index.html"
@@ -25,6 +27,8 @@ on:
       - "engine/core/tahouriEntitlementVerifier.js"
       - "engine/core/tahouriServiceConfig.js"
       - "engine/core/guardianClient.js"
+      - "engine/core/tahouriStudentProgressSync.js"
+      - "engine/activity/activityLifecycle.js"
       - "engine/ui/guardianScreen.js"
       - "engine/ui/screen.js"
       - ".github/workflows/license-api-ci.yml"
@@ -110,6 +114,15 @@ jobs:
 
       - name: Guardian account schema regression test
         run: npm run guardian-schema-test
+
+      - name: Student progress sync syntax and security contract
+        run: |
+          node --input-type=module --check < worker.js
+          node --check ../../engine/core/tahouriStudentProgressSync.js
+          node --check ../../engine/activity/activityLifecycle.js
+          node --check ../../engine/core/guardianClient.js
+          node --check ../../engine/ui/guardianScreen.js
+          node student-progress-sync-contract-test.mjs
 
       - name: Guardian portal JavaScript syntax checks
         run: |
