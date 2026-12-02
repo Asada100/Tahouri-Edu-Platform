@@ -32,6 +32,7 @@
     <h2 id="guardianWelcome"></h2>
     <h3>دانش‌آموزان متصل</h3>
     <ul id="guardianStudents"></ul>
+    <section id="guardianStudentReport" hidden aria-live="polite"></section>
     <label for="guardianInvitation">کد دعوت دانش‌آموز</label>
     <input id="guardianInvitation" type="text" autocomplete="off" maxlength="128">
     <button id="guardianAcceptInvitation" type="button">اتصال دانش‌آموز</button>
@@ -61,9 +62,105 @@
                     name.textContent = String(student.fullName || "دانش‌آموز");
                     const grade = document.createElement("span");
                     grade.textContent = student.gradeId ? " — پایه " + String(student.gradeId) : "";
-                    item.append(name, grade);
+                    const reportButton = document.createElement("button");
+                    reportButton.type = "button";
+                    reportButton.textContent = "مشاهده گزارش";
+                    reportButton.addEventListener("click", () => showStudentReport(student));
+                    item.append(name, grade, reportButton);
                     list.appendChild(item);
                 });
+            };
+
+            const showStudentReport = async student => {
+                const panel = $("guardianStudentReport");
+                panel.hidden = false;
+                panel.replaceChildren();
+                const heading = document.createElement("h3");
+                heading.textContent = "گزارش آموزشی " + String(student.fullName || "دانش‌آموز");
+                panel.appendChild(heading);
+                const statusLine = document.createElement("p");
+                statusLine.textContent = "در حال دریافت گزارش…";
+                panel.appendChild(statusLine);
+                try {
+                    const result = await TahouriGuardianClient.getStudentReport(student.studentId);
+                    panel.replaceChildren(heading);
+                    if (!result.available || !Array.isArray(result.reports) || !result.reports.length) {
+                        const empty = document.createElement("p");
+                        empty.textContent = "هنوز گزارشی از فعالیت‌های این دانش‌آموز به سرور همگام‌سازی نشده است.";
+                        panel.appendChild(empty);
+                        return;
+                    }
+                    const latest = result.reports[0];
+                    const report = latest.report || {};
+                    const stats = report.statistics || {};
+                    const overall = stats.overall || {};
+                    const streak = report.dailyLearning || {};
+                    const meta = document.createElement("p");
+                    meta.textContent = "آخرین همگام‌سازی: " + String(latest.createdAt || latest.snapshotDate || "نامشخص");
+                    panel.appendChild(meta);
+                    const summary = document.createElement("ul");
+                    [
+                        "تعداد فعالیت‌ها: " + Number(overall.totalActivities || 0),
+                        "مجموع امتیاز: " + Number(overall.totalScore || 0),
+                        "میانگین امتیاز: " + Number(overall.averageScore || 0),
+                        "پاسخ درست: " + Number(overall.totalCorrect || 0),
+                        "پاسخ نادرست: " + Number(overall.totalWrong || 0),
+                        "روزهای استمرار فعلی: " + Number(streak.currentStreak || 0),
+                        "بهترین استمرار: " + Number(streak.bestStreak || 0)
+                    ].forEach(value => {
+                        const li = document.createElement("li");
+                        li.textContent = value;
+                        summary.appendChild(li);
+                    });
+                    panel.appendChild(summary);
+                    const addSection = (titleText, values, getText) => {
+                        const sectionTitle = document.createElement("h4");
+                        sectionTitle.textContent = titleText;
+                        panel.appendChild(sectionTitle);
+                        const list = document.createElement("ul");
+                        const entries = Object.values(values || {});
+                        if (!entries.length) {
+                            const li = document.createElement("li");
+                            li.textContent = "داده‌ای ثبت نشده است.";
+                            list.appendChild(li);
+                        } else {
+                            entries.slice(0, 30).forEach(value => {
+                                const li = document.createElement("li");
+                                li.textContent = getText(value);
+                                list.appendChild(li);
+                            });
+                        }
+                        panel.appendChild(list);
+                    };
+                    addSection("عملکرد درس‌ها", stats.subjects, x =>
+                        String(x.subjectId || "درس") + " — " + Number(x.totalActivities || 0) +
+                        " فعالیت، میانگین " + Number(x.averageScore || 0));
+                    addSection("عملکرد فصل‌ها", stats.chapters, x =>
+                        String(x.chapterId || "فصل") + " — " + Number(x.totalActivities || 0) +
+                        " فعالیت، میانگین " + Number(x.averageScore || 0));
+                    const days = Object.entries(streak.days || {}).sort((a,b) => b[0].localeCompare(a[0])).slice(0,7);
+                    const dayTitle = document.createElement("h4");
+                    dayTitle.textContent = "فعالیت‌های هفت روز اخیر";
+                    panel.appendChild(dayTitle);
+                    const dayList = document.createElement("ul");
+                    days.forEach(([date, day]) => {
+                        const li = document.createElement("li");
+                        li.textContent = date + " — " + Number(day.activityCount || 0) +
+                            " فعالیت، امتیاز " + Number(day.totalScore || 0);
+                        dayList.appendChild(li);
+                    });
+                    if (!days.length) {
+                        const li = document.createElement("li");
+                        li.textContent = "فعالیت روزانه‌ای ثبت نشده است.";
+                        dayList.appendChild(li);
+                    }
+                    panel.appendChild(dayList);
+                } catch (error) {
+                    panel.replaceChildren(heading);
+                    const message = document.createElement("p");
+                    message.textContent = error.message;
+                    panel.appendChild(message);
+                }
             };
 
             const showAccount = async () => {
