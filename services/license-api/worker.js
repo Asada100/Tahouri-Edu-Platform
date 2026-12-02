@@ -422,7 +422,7 @@ function publicPemBytes(pem) {
  const binary=atob(raw); return Uint8Array.from(binary,c=>c.charCodeAt(0));
 }
 async function verifyStudentLicense(env,licenseId,studentId,installationBinding) {
- const row=await env.DB.prepare("SELECT license_id AS licenseId,student_id AS studentId,grade_id AS gradeId,installation_binding AS installationBinding,valid_from AS validFrom,valid_until AS validUntil,status,entitlement_json AS entitlementJson FROM licenses WHERE license_id=?").bind(licenseId).first();
+ const row=await env.DB.prepare("SELECT license_id AS licenseId,student_id AS studentId,grade_id AS gradeId,installation_binding AS installationBinding,valid_from AS validFrom,valid_until AS validUntil,status,entitlement_json AS entitlementJson,device_key_id AS deviceKeyId,device_public_key_jwk AS devicePublicKeyJwk FROM licenses WHERE license_id=?").bind(licenseId).first();
  if(!row||row.studentId!==studentId||row.installationBinding!==installationBinding||!["active","future"].includes(row.status))return null;
  const from=Date.parse(row.validFrom),until=Date.parse(row.validUntil),now=Date.now();
  if(!Number.isFinite(from)||!Number.isFinite(until)||now<from||now>=until)return null;
@@ -454,8 +454,8 @@ async function studentDeviceRegister(request,env,headers) {
  const license=await verifyStudentLicense(env,licenseId,studentId,binding);
  if(!license||license.status!=="active")return error("مجوز معتبر و فعال برای این پروفایل پیدا نشد.",403,headers);
  await crypto.subtle.importKey("jwk",jwk,{name:"ECDSA",namedCurve:"P-256"},false,["verify"]);
- if(license.device_key_id&&license.device_key_id!==deviceId)return error("این مجوز قبلاً به دستگاه دیگری متصل شده است؛ برای تغییر دستگاه به مدیریت مراجعه کنید.",409,headers);
- if(license.device_public_key_jwk&&license.device_public_key_jwk!==JSON.stringify(jwk))return error("کلید این دستگاه با کلید ثبت‌شده مطابقت ندارد.",409,headers);
+ if(license.deviceKeyId&&license.device_key_id!==deviceId)return error("این مجوز قبلاً به دستگاه دیگری متصل شده است؛ برای تغییر دستگاه به مدیریت مراجعه کنید.",409,headers);
+ if(license.devicePublicKeyJwk&&license.device_public_key_jwk!==JSON.stringify(jwk))return error("کلید این دستگاه با کلید ثبت‌شده مطابقت ندارد.",409,headers);
  if(!license.device_key_id){
   const changed=await env.DB.prepare("UPDATE licenses SET device_key_id=?,device_public_key_jwk=? WHERE license_id=? AND status='active' AND (device_key_id IS NULL OR device_key_id=?)")
    .bind(deviceId,JSON.stringify(jwk),licenseId,deviceId).run();
