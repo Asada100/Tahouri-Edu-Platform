@@ -1648,7 +1648,15 @@
         const installationId = getOrCreateInstallationId();
         try {
             const normalizedStudentId = String(studentId || getActiveStudentId() || "").trim();
-            const response = await window.TahouriLicenseClient.activate({code, gradeId, studentId: normalizedStudentId, installationId, renewalMode});
+            let deviceBinding = null;
+            if (window.TahouriStudentProgressSync && typeof window.TahouriStudentProgressSync.prepareActivation === "function") {
+                try { deviceBinding = await window.TahouriStudentProgressSync.prepareActivation(); }
+                catch (deviceError) { console.warn("License Manager: Device key preparation unavailable; progress sync will require a later reactivation.", deviceError); }
+            }
+            const response = await window.TahouriLicenseClient.activate({
+                code, gradeId, studentId: normalizedStudentId, installationId, renewalMode,
+                ...(deviceBinding || {})
+            });
             if (!response || !response.valid || !response.entitlement) return response || {valid:false,message:"فعال‌سازی آنلاین انجام نشد."};
             const verified = await window.TahouriEntitlementVerifier.verifyEnvelope(
                 response.entitlement,
