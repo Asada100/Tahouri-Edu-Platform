@@ -26,15 +26,15 @@
   return "{"+Object.keys(v).sort().map(k=>JSON.stringify(k)+":"+canonical(v[k])).join(",")+"}";
  }
  function base64(bytes){let b="";new Uint8Array(bytes).forEach(x=>b+=String.fromCharCode(x));return btoa(b);}
- async function device(){
-  let value=await stored();
+ async function device(studentId){
+  let value=await stored(studentId);
   if(value?.keyPair?.privateKey&&value?.deviceId)return value;
   const keyPair=await crypto.subtle.generateKey({name:"ECDSA",namedCurve:"P-256"},false,["sign","verify"]);
   value={deviceId:crypto.randomUUID(),keyPair,publicKey:await crypto.subtle.exportKey("jwk",keyPair.publicKey)};
   await save(value,studentId);return value;
  }
- async function prepareActivation(){
-  const d=await device();
+ async function prepareActivation(studentId){
+  const d=await device(studentId);
   return {deviceKeyId:d.deviceId,devicePublicKeyJwk:d.publicKey};
  }
  function identity(){
