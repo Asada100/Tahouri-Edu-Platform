@@ -1661,10 +1661,7 @@
             if (window.TahouriServiceConfig?.mode === "preview" && !deviceBinding) {
                 return { valid: false, message: "برای فعال‌سازی آزمایشی، کلید امن دستگاه لازم است." };
             }
-            const response = await window.TahouriLicenseClient.activate({
-                code, gradeId, studentId: normalizedStudentId, installationId, renewalMode,
-                ...(deviceBinding || {})
-            });
+            const response = await window.TahouriLicenseClient.activate({code, gradeId, studentId: normalizedStudentId, installationId, renewalMode, ...(deviceBinding || {})});
             if (!response || !response.valid || !response.entitlement) return response || {valid:false,message:"فعال‌سازی آنلاین انجام نشد."};
             const verified = await window.TahouriEntitlementVerifier.verifyEnvelope(
                 response.entitlement,
