@@ -9,7 +9,9 @@ for (const name of [
   "0002_admin_login_attempts.sql",
   "0003_activation_integrity_indexes.sql",
   "0004_student_accounts.sql",
-  "0005_student_activation_status.sql"
+  "0005_student_activation_status.sql",
+  "0010_student_progress_snapshots.sql",
+  "0011_student_sync_challenges.sql"
 ]) db.exec(await readFile(new URL("./migrations/" + name, import.meta.url), "utf8"));
 
 class TestD1Statement {
