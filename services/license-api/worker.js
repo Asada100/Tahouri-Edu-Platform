@@ -777,6 +777,17 @@ async function activateLicense(request, env, headers) {
   if (!Number.isInteger(requestedYear) || requestedYear < activeYear || requestedYear > activeYear + 1) {
     return error("این کد مربوط به سال تحصیلی مجاز فعلی یا سال تحصیلی بعد است.", 400, headers);
   }
+  if (codeRecord.status === "used" && codeRecord.usedAt && deviceKey) {
+    const priorLicense = await env.DB.prepare(
+      "SELECT entitlement_json AS entitlementJson, status FROM licenses WHERE code_hash = ? AND student_id = ? AND grade_id = ? AND installation_binding = ? AND device_key_id = ? LIMIT 1"
+    ).bind(codeHash, studentId, gradeId, installationId, deviceKey.deviceKeyId).first();
+    if (priorLicense?.entitlementJson && ["active", "future"].includes(priorLicense.status)) {
+      let priorEntitlement;
+      try { priorEntitlement = JSON.parse(priorLicense.entitlementJson); }
+      catch { return error("مجوز ثبت‌شده قابل بازیابی نیست.", 503, headers); }
+      return json({ valid: true, renewalStored: priorLicense.status === "future", entitlement: priorEntitlement, replay: true }, 200, headers);
+    }
+  }
   if (codeRecord.status !== "active" || codeRecord.usedAt) return error("این کد قبلاً استفاده شده یا غیرفعال است.", 409, headers);
 
   const futureRenewal = requestedYear > activeYear;
