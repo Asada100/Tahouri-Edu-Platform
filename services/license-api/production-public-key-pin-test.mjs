@@ -16,7 +16,7 @@ assert.equal(typeof payload.publicKeyPem, "string", "Worker publicKeyPem is miss
 assert.ok(payload.publicKeyPem.includes("-----BEGIN PUBLIC KEY-----") && payload.publicKeyPem.includes("-----END PUBLIC KEY-----"), "Worker did not return a PEM public key");
 
 const source = await readFile(new URL("../../engine/core/tahouriServiceConfig.js", import.meta.url), "utf8");
-const configMatch = source.match(/publicKeyPem:\s*PREVIEW_PUBLIC_KEY\s*\|\|\s*("(?:\\\\.|[^"])*")/);
+const configMatch = source.match(/publicKeyPem:\s*PREVIEW_PUBLIC_KEY\s*\|\|\s*("(?:\\.|[^"])*")/);
 assert.ok(configMatch, "Client service config must keep a literal production public-key fallback");
 const pinned = JSON.parse(configMatch[1]);
 assert.ok(pinned.trim(), "A production release must not rely on runtime key discovery without a pinned key");
