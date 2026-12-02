@@ -429,7 +429,7 @@ async function verifyStudentLicense(env,licenseId,studentId,installationBinding)
  let envelope; try{envelope=JSON.parse(row.entitlementJson||"null");}catch{return null;}
  const claims=envelope&&envelope.claims;
  if(!claims||!envelope.signature||claims.productId!==PRODUCT_ID||claims.licenseId!==row.licenseId||
-  claims.studentId!==row.studentId||claims.gradeScope!==row.gradeId||claims.installationBinding!==row.installationBinding)return null;
+  claims.studentId!==row.studentId||claims.gradeScope!==row.gradeId||claims.installationBinding!==row.installationBinding||(row.deviceKeyId&&claims.deviceKeyId!==row.deviceKeyId))return null;
  const pem=String(env.LICENSE_PUBLIC_KEY_PEM||"").trim(); if(!pem)return null;
  const key=await crypto.subtle.importKey("spki",publicPemBytes(pem),{name:"RSASSA-PKCS1-v1_5",hash:"SHA-256"},false,["verify"]);
  const sig=Uint8Array.from(atob(envelope.signature),c=>c.charCodeAt(0));
@@ -452,15 +452,9 @@ async function studentDeviceRegister(request,env,headers) {
  const binding=validIdentifier(b.installationBinding,"installationBinding"),deviceId=validIdentifier(b.deviceId,"deviceId"),jwk=b.publicKey;
  if(!jwk||jwk.kty!=="EC"||jwk.crv!=="P-256"||typeof jwk.x!=="string"||typeof jwk.y!=="string")return error("کلید عمومی دستگاه معتبر نیست.",400,headers);
  const license=await verifyStudentLicense(env,licenseId,studentId,binding);
- if(!license||license.status!=="active")return error("مجوز معتبر و فعال برای این پروفایل پیدا نشد.",403,headers);
+ if(!license||license.status!=="active"||license.deviceKeyId!==deviceId||license.devicePublicKeyJwk!==JSON.stringify(jwk))
+  return error("کلید دستگاه باید هنگام صدور همین مجوز ثبت شده باشد.",403,headers);
  await crypto.subtle.importKey("jwk",jwk,{name:"ECDSA",namedCurve:"P-256"},false,["verify"]);
- if(license.deviceKeyId&&license.deviceKeyId!==deviceId)return error("این مجوز قبلاً به دستگاه دیگری متصل شده است؛ برای تغییر دستگاه به مدیریت مراجعه کنید.",409,headers);
- if(license.devicePublicKeyJwk&&license.devicePublicKeyJwk!==JSON.stringify(jwk))return error("کلید این دستگاه با کلید ثبت‌شده مطابقت ندارد.",409,headers);
- if(!license.deviceKeyId){
-  const changed=await env.DB.prepare("UPDATE licenses SET device_key_id=?,device_public_key_jwk=? WHERE license_id=? AND status='active' AND (device_key_id IS NULL OR device_key_id=?)")
-   .bind(deviceId,JSON.stringify(jwk),licenseId,deviceId).run();
-  if(Number(changed.meta?.changes||0)!==1)return error("ثبت کلید دستگاه هم‌زمان تغییر کرده است؛ دوباره تلاش کنید.",409,headers);
- }
  return json({ok:true,registered:true,deviceId},200,headers);
 }
 async function studentSyncChallenge(request,env,headers) {
@@ -716,6 +710,16 @@ async function activateLicense(request, env, headers) {
   const gradeId = validIdentifier(body.gradeId, "gradeId");
   const studentId = validIdentifier(body.studentId, "studentId");
   const installationId = validIdentifier(body.installationId, "installationId");
+  const deviceKeyId = body.deviceKeyId ? validIdentifier(body.deviceKeyId, "deviceKeyId") : null;
+  const devicePublicKeyJwk = body.devicePublicKeyJwk || null;
+  if (Boolean(deviceKeyId) !== Boolean(devicePublicKeyJwk)) return error("شناسه و کلید عمومی دستگاه باید با هم ارسال شوند.", 400, headers);
+  if (devicePublicKeyJwk) {
+    if (devicePublicKeyJwk.kty !== "EC" || devicePublicKeyJwk.crv !== "P-256" ||
+        typeof devicePublicKeyJwk.x !== "string" || typeof devicePublicKeyJwk.y !== "string") {
+      return error("کلید عمومی دستگاه معتبر نیست.", 400, headers);
+    }
+    await crypto.subtle.importKey("jwk", devicePublicKeyJwk, { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
+  }
   const renewalMode = String(body.renewalMode || "promotion").trim().toLowerCase();
   if (!["promotion", "repeat"].includes(renewalMode)) return error("نوع رزرو سال بعد معتبر نیست.", 400, headers);
 
@@ -763,13 +767,14 @@ async function activateLicense(request, env, headers) {
   const claims = {
     licenseId, productId: PRODUCT_ID, academicYear: String(period.academicYear),
     gradeScope: gradeId, studentId, validFrom: period.validFrom,
-    validUntil: period.validUntil, installationBinding: installationId, entitlementVersion: 1
+    validUntil: period.validUntil, installationBinding: installationId, entitlementVersion: 1,
+    ...(deviceKeyId ? { deviceKeyId } : {})
   };
   const entitlement = await signEntitlement(claims, env);
   const now = nowIso();
   const results = await env.DB.batch([
     env.DB.prepare("UPDATE activation_codes SET status = 'used', used_at = ?, license_id = ? WHERE code_hash = ? AND status = 'active' AND used_at IS NULL AND EXISTS (SELECT 1 FROM student_accounts WHERE student_id = ? AND status = 'active')").bind(now, licenseId, codeHash, studentId),
-    env.DB.prepare("INSERT INTO licenses (license_id, code_hash, product_id, student_id, grade_id, academic_year, valid_from, valid_until, installation_binding, status, entitlement_json, created_at) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM activation_codes WHERE code_hash = ? AND status = 'used' AND license_id = ?)").bind(licenseId, codeHash, PRODUCT_ID, studentId, gradeId, period.academicYear, period.validFrom, period.validUntil, installationId, futureRenewal ? "future" : "active", JSON.stringify(entitlement), now, codeHash, licenseId),
+    env.DB.prepare("INSERT INTO licenses (license_id, code_hash, product_id, student_id, grade_id, academic_year, valid_from, valid_until, installation_binding, device_key_id, device_public_key_jwk, status, entitlement_json, created_at) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM activation_codes WHERE code_hash = ? AND status = 'used' AND license_id = ?)").bind(licenseId, codeHash, PRODUCT_ID, studentId, gradeId, period.academicYear, period.validFrom, period.validUntil, installationId, deviceKeyId, devicePublicKeyJwk ? JSON.stringify(devicePublicKeyJwk) : null, futureRenewal ? "future" : "active", JSON.stringify(entitlement), now, codeHash, licenseId),
     env.DB.prepare("INSERT INTO audit_log (event_type, actor, license_id, code_hash, created_at, metadata_json) SELECT ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM licenses WHERE license_id = ?)").bind(futureRenewal ? "license.renewal_reserved" : "license.activated", "client", licenseId, codeHash, now, JSON.stringify({ gradeId, studentId, academicYear: period.academicYear, validFrom: period.validFrom }), licenseId),
     env.DB.prepare(`UPDATE student_accounts SET activation_status = 'active', updated_at = ?
       WHERE student_id = ? AND status = 'active'
