@@ -1664,6 +1664,9 @@
             );
             if (!verified.valid) return {valid:false,message:verified.reason || "مجوز آنلاین معتبر نیست."};
             const claims = verified.claims;
+            if (deviceBinding && claims.deviceKeyId !== deviceBinding.deviceKeyId) {
+                return { valid: false, message: "کلید دستگاه در مجوز امضاشده ثبت نشده است؛ همگام‌سازی آمار فعال نشد." };
+            }
             const expectedStudentId = String(studentId || getActiveStudentId() || "").trim();
             const expectedGradeId = String(gradeId || "").trim();
             const activeProfile = getActiveProfile();
