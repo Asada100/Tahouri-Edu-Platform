@@ -1117,6 +1117,10 @@ async function main() {
     const signedText = challengeBody.nonce + "." + String(timestamp) + "." + canonical(snapshot);
     const signature = crypto.sign("sha256", Buffer.from(signedText), { key: devicePair.privateKey, dsaEncoding: "ieee-p1363" }).toString("base64");
     const syncPayload = { licenseId: stored.license_id, deviceId: deviceKeyId, nonce: challengeBody.nonce, timestamp, signature, snapshot };
+    const invalidProof = await request(worker, env, "/api/students/progress/sync", "POST", {
+        ...syncPayload, signature: Buffer.alloc(64).toString("base64")
+    });
+    assert.equal(invalidProof.status, 401, "An invalid device signature must be rejected.");
     const synced = await request(worker, env, "/api/students/progress/sync", "POST", syncPayload);
     assert.equal(synced.status, 200, "A signed progress snapshot must be accepted.");
     assert.equal(Number(db.prepare("SELECT COUNT(*) AS count FROM student_progress_snapshots WHERE student_id='student-1'").get().count), 1);
@@ -1124,6 +1128,36 @@ async function main() {
     assert.equal(replay.status, 409, "A consumed challenge must reject replayed progress.");
     const unauthenticatedReport = await request(worker, env, "/api/guardians/students/student-1/report", "GET", undefined);
     assert.equal(unauthenticatedReport.status, 401, "Guardian report API must require an authenticated guardian.");
+
+    const reportGuardianNow = new Date().toISOString();
+    const reportGuardianId = "guardian-progress-report-test";
+    const reportContactId = "guardian-progress-report-contact";
+    const reportToken = crypto.randomBytes(32).toString("hex");
+    const reportSessionHash = await sha256(reportToken);
+    db.prepare("INSERT INTO guardian_accounts (guardian_account_id, full_name, status, created_at, updated_at) VALUES (?, ?, 'active', ?, ?)")
+        .run(reportGuardianId, "Guardian Progress Report Test", reportGuardianNow, reportGuardianNow);
+    db.prepare("INSERT INTO guardian_contacts (contact_id, guardian_account_id, contact_type, normalized_value, display_value, status, verified_at, created_at, updated_at) VALUES (?, ?, 'mobile', ?, ?, 'verified', ?, ?, ?)")
+        .run(reportContactId, reportGuardianId, "+989120000211", "09120000211", reportGuardianNow, reportGuardianNow, reportGuardianNow);
+    db.prepare("INSERT INTO guardian_sessions (session_hash, guardian_account_id, contact_id, created_at, expires_at) VALUES (?, ?, ?, ?, ?)")
+        .run(reportSessionHash, reportGuardianId, reportContactId, reportGuardianNow, new Date(Date.now() + 3600000).toISOString());
+    db.prepare("INSERT INTO guardian_student_links (guardian_account_id, student_id, relationship, status, created_at, updated_at) VALUES (?, ?, 'guardian', 'active', ?, ?)")
+        .run(reportGuardianId, "student-1", reportGuardianNow, reportGuardianNow);
+    const authorizedReport = await worker.fetch(new Request(
+        "https://api.example.test/api/guardians/students/student-1/report",
+        { method: "GET", headers: { Origin: env.APP_ORIGIN, Authorization: "Bearer " + reportToken } }
+    ), env);
+    assert.equal(authorizedReport.status, 200, "An actively linked guardian must receive the report.");
+    const authorizedReportBody = await authorizedReport.json();
+    assert.equal(authorizedReportBody.available, true);
+    assert.equal(authorizedReportBody.reports[0].report.statistics.overall.totalActivities, 1);
+
+    db.prepare("UPDATE guardian_student_links SET status='revoked', updated_at=? WHERE guardian_account_id=? AND student_id=?")
+        .run(new Date().toISOString(), reportGuardianId, "student-1");
+    const revokedReport = await worker.fetch(new Request(
+        "https://api.example.test/api/guardians/students/student-1/report",
+        { method: "GET", headers: { Origin: env.APP_ORIGIN, Authorization: "Bearer " + reportToken } }
+    ), env);
+    assert.equal(revokedReport.status, 404, "A revoked guardian-student link must deny report access.");
 
     const status = await request(worker, env, "/api/licenses/status?licenseId=" + encodeURIComponent(stored.license_id), "GET");
     assert.equal(status.status, 200);
