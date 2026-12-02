@@ -14,11 +14,11 @@
  function openDb(){return new Promise((resolve,reject)=>{const r=indexedDB.open(DB_NAME,1);
   r.onupgradeneeded=()=>r.result.createObjectStore(STORE);
   r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});}
- async function stored(){const db=await openDb();return new Promise((resolve,reject)=>{
-  const tx=db.transaction(STORE,"readonly"),r=tx.objectStore(STORE).get("active");
+ async function stored(studentId){const db=await openDb();return new Promise((resolve,reject)=>{
+  const tx=db.transaction(STORE,"readonly"),r=tx.objectStore(STORE).get("student:"+String(studentId||""));
   r.onsuccess=()=>resolve(r.result||null);r.onerror=()=>reject(r.error);});}
- async function save(value){const db=await openDb();return new Promise((resolve,reject)=>{
-  const tx=db.transaction(STORE,"readwrite");tx.objectStore(STORE).put(value,"active");
+ async function save(value,studentId){const db=await openDb();return new Promise((resolve,reject)=>{
+  const tx=db.transaction(STORE,"readwrite");tx.objectStore(STORE).put(value,"student:"+String(studentId||""));
   tx.oncomplete=()=>resolve(true);tx.onerror=()=>reject(tx.error);});}
  function canonical(v){
   if(v===null||typeof v!=="object")return JSON.stringify(v);
@@ -31,7 +31,7 @@
   if(value?.keyPair?.privateKey&&value?.deviceId)return value;
   const keyPair=await crypto.subtle.generateKey({name:"ECDSA",namedCurve:"P-256"},false,["sign","verify"]);
   value={deviceId:crypto.randomUUID(),keyPair,publicKey:await crypto.subtle.exportKey("jwk",keyPair.publicKey)};
-  await save(value);return value;
+  await save(value,studentId);return value;
  }
  async function prepareActivation(){
   const d=await device();
@@ -53,7 +53,7 @@
  }
  async function sync(){
   if(!apiBase()||!window.TahouriServiceConfig?.enabled)return {skipped:true,reason:"preview-api-not-configured"};
-  const who=identity(),d=await device();
+  const who=identity(),d=await device(who.studentId);
   if(!who.deviceKeyId||who.deviceKeyId!==d.deviceId)throw new Error("این مجوز با کلید دستگاه فعلی صادر نشده است؛ برای همگام‌سازی باید مجوز جدید فعال شود.");
   await request("/students/device/register",{method:"POST",body:JSON.stringify({...who,deviceId:d.deviceId,publicKey:d.publicKey})});
   const challenge=await request("/students/sync/challenge",{method:"POST",body:JSON.stringify({deviceId:d.deviceId,licenseId:who.licenseId})});
