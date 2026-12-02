@@ -444,26 +444,33 @@ function validProgressSnapshot(snapshot) {
  return Object.keys(stats.activities).length<=600&&Object.keys(stats.chapters).length<=120&&
   Object.keys(stats.subjects).length<=30&&Object.keys(days.days||{}).length<=400;
 }
+
 async function studentDeviceRegister(request,env,headers) {
  if(!request.headers.get("Origin")||!allowedOrigin(request,env))return error("مبدأ درخواست مجاز نیست.",403,headers);
  if(String(request.headers.get("Content-Type")||"").split(";")[0].trim().toLowerCase()!=="application/json")return error("نوع محتوای درخواست باید application/json باشد.",415,headers);
  const b=await bodyJson(request),licenseId=validIdentifier(b.licenseId,"licenseId"),studentId=validIdentifier(b.studentId,"studentId");
  const binding=validIdentifier(b.installationBinding,"installationBinding"),deviceId=validIdentifier(b.deviceId,"deviceId"),jwk=b.publicKey;
  if(!jwk||jwk.kty!=="EC"||jwk.crv!=="P-256"||typeof jwk.x!=="string"||typeof jwk.y!=="string")return error("کلید عمومی دستگاه معتبر نیست.",400,headers);
- if(!await verifyStudentLicense(env,licenseId,studentId,binding))return error("مجوز معتبر و فعال برای این پروفایل پیدا نشد.",403,headers);
+ const license=await verifyStudentLicense(env,licenseId,studentId,binding);
+ if(!license||license.status!=="active")return error("مجوز معتبر و فعال برای این پروفایل پیدا نشد.",403,headers);
  await crypto.subtle.importKey("jwk",jwk,{name:"ECDSA",namedCurve:"P-256"},false,["verify"]);
- const old=await env.DB.prepare("SELECT device_id AS deviceId,student_id AS studentId,status FROM student_device_keys WHERE license_id=?").bind(licenseId).first();
- if(old&&(old.deviceId!==deviceId||old.studentId!==studentId||old.status!=="active"))return error("این مجوز قبلاً به دستگاه دیگری متصل شده است؛ برای تغییر دستگاه به مدیریت مراجعه کنید.",409,headers);
- if(!old){const now=nowIso();await env.DB.prepare("INSERT INTO student_device_keys(device_id,license_id,student_id,installation_binding,public_key_jwk,status,created_at,last_seen_at) VALUES(?,?,?,?,?,'active',?,?)").bind(deviceId,licenseId,studentId,binding,JSON.stringify(jwk),now,now).run();}
+ if(license.device_key_id&&license.device_key_id!==deviceId)return error("این مجوز قبلاً به دستگاه دیگری متصل شده است؛ برای تغییر دستگاه به مدیریت مراجعه کنید.",409,headers);
+ if(license.device_public_key_jwk&&license.device_public_key_jwk!==JSON.stringify(jwk))return error("کلید این دستگاه با کلید ثبت‌شده مطابقت ندارد.",409,headers);
+ if(!license.device_key_id){
+  const changed=await env.DB.prepare("UPDATE licenses SET device_key_id=?,device_public_key_jwk=? WHERE license_id=? AND status='active' AND (device_key_id IS NULL OR device_key_id=?)")
+   .bind(deviceId,JSON.stringify(jwk),licenseId,deviceId).run();
+  if(Number(changed.meta?.changes||0)!==1)return error("ثبت کلید دستگاه هم‌زمان تغییر کرده است؛ دوباره تلاش کنید.",409,headers);
+ }
  return json({ok:true,registered:true,deviceId},200,headers);
 }
 async function studentSyncChallenge(request,env,headers) {
  if(!request.headers.get("Origin")||!allowedOrigin(request,env))return error("مبدأ درخواست مجاز نیست.",403,headers);
  const b=await bodyJson(request),deviceId=validIdentifier(b.deviceId,"deviceId"),licenseId=validIdentifier(b.licenseId,"licenseId");
- const row=await env.DB.prepare("SELECT student_id AS studentId,installation_binding AS installationBinding FROM student_device_keys WHERE device_id=? AND license_id=? AND status='active'").bind(deviceId,licenseId).first();
- if(!row||!await verifyStudentLicense(env,licenseId,row.studentId,row.installationBinding))return error("دستگاه یا مجوز معتبر نیست.",403,headers);
+ const row=await env.DB.prepare("SELECT student_id AS studentId,installation_binding AS installationBinding,device_key_id AS deviceKeyId FROM licenses WHERE license_id=? AND status='active'").bind(licenseId).first();
+ if(!row||row.deviceKeyId!==deviceId||!await verifyStudentLicense(env,licenseId,row.studentId,row.installationBinding))return error("دستگاه یا مجوز معتبر نیست.",403,headers);
  const nonce=randomHex(32),now=Date.now(),expires=new Date(now+300000).toISOString();
- await env.DB.prepare("INSERT INTO student_sync_challenges(nonce_hash,device_id,expires_at,created_at) VALUES(?,?,?,?)").bind(await sha256(nonce),deviceId,expires,new Date(now).toISOString()).run();
+ await env.DB.prepare("INSERT INTO student_sync_challenges(nonce_hash,license_id,device_key_id,expires_at,created_at) VALUES(?,?,?,?,?)")
+  .bind(await sha256(nonce),licenseId,deviceId,expires,new Date(now).toISOString()).run();
  return json({ok:true,nonce,expiresAt:expires},200,headers);
 }
 async function studentProgressSync(request,env,headers) {
@@ -473,25 +480,34 @@ async function studentProgressSync(request,env,headers) {
  const nonce=bounded(b.nonce,128,"nonce"),timestamp=Number(b.timestamp);
  if(!/^[a-f0-9]{64}$/.test(nonce)||!Number.isFinite(timestamp)||Math.abs(Date.now()-timestamp)>300000)return error("درخواست همگام‌سازی منقضی یا نامعتبر است.",400,headers);
  if(!validProgressSnapshot(b.snapshot))return error("ساختار آمار آموزشی معتبر نیست یا حجم آن بیش از حد مجاز است.",400,headers);
- const device=await env.DB.prepare("SELECT student_id AS studentId,installation_binding AS installationBinding,public_key_jwk AS publicKeyJwk FROM student_device_keys WHERE device_id=? AND license_id=? AND status='active'").bind(deviceId,licenseId).first();
- if(!device||!await verifyStudentLicense(env,licenseId,device.studentId,device.installationBinding))return error("دستگاه یا مجوز معتبر نیست.",403,headers);
+ const device=await env.DB.prepare("SELECT student_id AS studentId,installation_binding AS installationBinding,device_key_id AS deviceKeyId,device_public_key_jwk AS publicKeyJwk FROM licenses WHERE license_id=? AND status='active'").bind(licenseId).first();
+ if(!device||device.deviceKeyId!==deviceId||!await verifyStudentLicense(env,licenseId,device.studentId,device.installationBinding))return error("دستگاه یا مجوز معتبر نیست.",403,headers);
  const hash=await sha256(nonce),now=nowIso();
- const challenge=await env.DB.prepare("SELECT nonce_hash FROM student_sync_challenges WHERE nonce_hash=? AND device_id=? AND used_at IS NULL AND expires_at>?").bind(hash,deviceId,now).first();
+ const challenge=await env.DB.prepare("SELECT nonce_hash FROM student_sync_challenges WHERE nonce_hash=? AND license_id=? AND device_key_id=? AND used_at IS NULL AND expires_at>?").bind(hash,licenseId,deviceId,now).first();
  if(!challenge)return error("چالش امنیتی استفاده‌شده یا منقضی است.",409,headers);
  const key=await crypto.subtle.importKey("jwk",JSON.parse(device.publicKeyJwk),{name:"ECDSA",namedCurve:"P-256"},false,["verify"]);
  let sig;try{sig=Uint8Array.from(atob(String(b.signature||"")),c=>c.charCodeAt(0));}catch{return error("امضای دستگاه معتبر نیست.",401,headers);}
  const message=nonce+"."+String(timestamp)+"."+canonicalJson(b.snapshot);
  if(!await crypto.subtle.verify({name:"ECDSA",hash:"SHA-256"},key,sig,new TextEncoder().encode(message)))return error("امضای دستگاه معتبر نیست.",401,headers);
- const used=await env.DB.prepare("UPDATE student_sync_challenges SET used_at=? WHERE nonce_hash=? AND device_id=? AND used_at IS NULL AND expires_at>? RETURNING nonce_hash").bind(now,hash,deviceId,now).first();
+ const used=await env.DB.prepare("UPDATE student_sync_challenges SET used_at=? WHERE nonce_hash=? AND license_id=? AND device_key_id=? AND used_at IS NULL AND expires_at>? RETURNING nonce_hash")
+  .bind(now,hash,licenseId,deviceId,now).first();
  if(!used)return error("چالش امنیتی قبلاً استفاده شده است.",409,headers);
- const jsonText=JSON.stringify(b.snapshot),snapshotHash=await sha256(jsonText);
- await env.DB.prepare("INSERT INTO student_progress_snapshots(student_id,schema_version,snapshot_json,snapshot_hash,last_synced_at,updated_at) VALUES(?,1,?,?,?,?) ON CONFLICT(student_id) DO UPDATE SET schema_version=excluded.schema_version,snapshot_json=excluded.snapshot_json,snapshot_hash=excluded.snapshot_hash,last_synced_at=excluded.last_synced_at,updated_at=excluded.updated_at").bind(device.studentId,jsonText,snapshotHash,now,now).run();
- await env.DB.prepare("UPDATE student_device_keys SET last_seen_at=? WHERE device_id=?").bind(now,deviceId).run();
- await env.DB.prepare("INSERT INTO student_progress_sync_events(event_id,student_id,device_id,snapshot_hash,created_at) VALUES(?,?,?,?,?)").bind(crypto.randomUUID(),device.studentId,deviceId,snapshotHash,now).run();
- return json({ok:true,studentId:device.studentId,syncedAt:now,snapshotHash},200,headers);
+ const payload=JSON.stringify(b.snapshot),payloadHash=await sha256(payload),snapshotId=crypto.randomUUID();
+ const snapshotDate=String(b.snapshot.generatedAt||now).slice(0,10);
+ await env.DB.prepare("INSERT INTO student_progress_snapshots(snapshot_id,student_id,license_id,device_key_id,schema_version,snapshot_date,payload_json,payload_hash,created_at) VALUES(?,?,?,?,1,?,?,?,?)")
+  .bind(snapshotId,device.studentId,licenseId,deviceId,snapshotDate,payload,payloadHash,now).run();
+ await env.DB.prepare("INSERT INTO audit_log(event_type,actor,license_id,created_at,metadata_json) VALUES('student.progress.synced',?,?,?,?)")
+  .bind("student-device:"+deviceId,licenseId,now,JSON.stringify({snapshotId,payloadHash})).run();
+ return json({ok:true,studentId:device.studentId,syncedAt:now,snapshotId,payloadHash},200,headers);
 }
 async function guardianStudentReport(request,env,studentId,headers) {
  const guardian=await guardianIdentity(request,env);if(!guardian)return json({ok:false,authenticated:false},401,headers);
+ const link=await env.DB.prepare("SELECT 1 AS allowed FROM guardian_student_links l JOIN student_accounts s ON s.student_id=l.student_id WHERE l.guardian_account_id=? AND l.student_id=? AND l.status='active' AND s.status='active'").bind(guardian.guardianAccountId,studentId).first();
+ if(!link)return error("گزارش این دانش‌آموز در دسترس نیست.",404,headers);
+ const rows=await env.DB.prepare("SELECT snapshot_id AS snapshotId,schema_version AS schemaVersion,snapshot_date AS snapshotDate,payload_json AS payloadJson,created_at AS createdAt FROM student_progress_snapshots WHERE student_id=? ORDER BY created_at DESC LIMIT 30").bind(studentId).all();
+ const reports=(rows.results||[]).map(row=>{let payload=null;try{payload=JSON.parse(row.payloadJson);}catch{}return {snapshotId:row.snapshotId,schemaVersion:row.schemaVersion,snapshotDate:row.snapshotDate,createdAt:row.createdAt,report:payload};});
+ return json({ok:true,available:reports.length>0,studentId,reports},200,headers);
+}
  const link=await env.DB.prepare("SELECT 1 AS allowed FROM guardian_student_links l JOIN student_accounts s ON s.student_id=l.student_id WHERE l.guardian_account_id=? AND l.student_id=? AND l.status='active' AND s.status='active'").bind(guardian.guardianAccountId,studentId).first();
  if(!link)return error("گزارش این دانش‌آموز در دسترس نیست.",404,headers);
  const row=await env.DB.prepare("SELECT schema_version AS schemaVersion,snapshot_json AS snapshotJson,last_synced_at AS lastSyncedAt FROM student_progress_snapshots WHERE student_id=?").bind(studentId).first();
