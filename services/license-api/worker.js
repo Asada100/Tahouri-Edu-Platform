@@ -1162,13 +1162,13 @@ async function health(env, headers, requestId) {
     const result = await env.DB.prepare("SELECT MAX(version) AS version FROM schema_migrations").first();
     schemaVersion = Number(result?.version || 0);
     const requiredTables = await env.DB.prepare(
-      "SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'table' AND name IN ('activation_codes','licenses','audit_log','payments','admin_sessions','admin_login_attempts','schema_migrations','student_accounts')"
+      "SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'table' AND name IN ('activation_codes','licenses','audit_log','payments','admin_sessions','admin_login_attempts','schema_migrations','student_accounts','student_progress_snapshots','student_sync_challenges')"
     ).first();
     const requiredIndexes = await env.DB.prepare(
-      "SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'index' AND name IN ('idx_audit_actor_event_created','idx_licenses_code_hash_unique','idx_activation_grade_year_status','idx_student_accounts_grade_status','idx_activation_student_status')"
+      "SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'index' AND name IN ('idx_audit_actor_event_created','idx_licenses_code_hash_unique','idx_activation_grade_year_status','idx_student_accounts_grade_status','idx_activation_student_status','idx_student_sync_challenges_license_expiry')"
     ).first();
-    database = schemaVersion >= 5 && Number(requiredTables?.count || 0) === 8 &&
-      Number(requiredIndexes?.count || 0) === 5
+    database = schemaVersion >= 11 && Number(requiredTables?.count || 0) === 10 &&
+      Number(requiredIndexes?.count || 0) === 6
       ? "connected" : "schema_incomplete";
   } catch { database = "unavailable_or_unmigrated"; }
   let signingReady = false;
@@ -1183,7 +1183,7 @@ async function health(env, headers, requestId) {
     service: "tahouri-license-api", version: SERVICE_VERSION, runtime: "cloudflare-workers",
     database, schemaVersion, capabilities: { adminApi: true, codeManagement: true,
       licenseActivation: signingReady, licenseVerification: signingReady, paymentVerification: false,
-      signedEntitlementExtension: false }, requestId }, ready ? 200 : 503,
+      signedEntitlementExtension: false, studentProgressSync: schemaVersion >= 11, guardianProgressReports: schemaVersion >= 11 }, requestId }, ready ? 200 : 503,
     { ...headers, "x-request-id": requestId });
 }
 
