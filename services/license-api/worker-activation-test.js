@@ -8,7 +8,7 @@ const crypto = require("node:crypto");
 const { DatabaseSync } = require("node:sqlite");
 
 const db = new DatabaseSync(":memory:");
-for (const file of ["migrations/0001_initial_schema.sql", "migrations/0002_admin_login_attempts.sql", "migrations/0003_activation_integrity_indexes.sql", "migrations/0004_student_accounts.sql", "migrations/0005_student_activation_status.sql", "migrations/0006_guardian_accounts_and_otp.sql", "migrations/0007_guardian_sessions.sql", "migrations/0008_guardian_student_invitations.sql", "migrations/0009_guardian_pending_contact_unique.sql"]) {
+for (const file of ["migrations/0001_initial_schema.sql", "migrations/0002_admin_login_attempts.sql", "migrations/0003_activation_integrity_indexes.sql", "migrations/0004_student_accounts.sql", "migrations/0005_student_activation_status.sql", "migrations/0006_guardian_accounts_and_otp.sql", "migrations/0007_guardian_sessions.sql", "migrations/0008_guardian_student_invitations.sql", "migrations/0009_guardian_pending_contact_unique.sql", "migrations/0010_student_progress_snapshots.sql", "migrations/0011_student_sync_challenges.sql"]) {
     db.exec(fs.readFileSync(path.join(__dirname, file), "utf8"));
 }
 
@@ -64,7 +64,7 @@ async function request(worker, env, pathName, method, body, origin = "https://as
 
 async function main() {
     const migrations = db.prepare("SELECT MAX(version) AS version FROM schema_migrations").get();
-    assert.equal(Number(migrations.version), 9, "D1 migrations must create the version-9 guardian contact uniqueness schema.");
+    assert.equal(Number(migrations.version), 11, "D1 migrations must create the version-11 one-time sync challenge schema.");
 
     const pair = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
     const privatePem = pair.privateKey.export({ type: "pkcs8", format: "pem" });
@@ -1059,14 +1059,19 @@ async function main() {
     assert.equal(Number(db.prepare("SELECT COUNT(*) AS count FROM licenses WHERE code_hash = ?").get().count), 0,
         "A losing activation race must not create a license.");
 
+    const devicePair = crypto.generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+    const devicePublicKeyJwk = devicePair.publicKey.export({ format: "jwk" });
+    const deviceKeyId = "device-test-1";
     const activated = await request(worker, env, "/api/licenses/activate", "POST", {
-        code, gradeId: "grade6", studentId: "student-1", installationId: "install-1"
+        code, gradeId: "grade6", studentId: "student-1", installationId: "install-1",
+        deviceKeyId, devicePublicKeyJwk
     });
     assert.equal(activated.status, 200, "Valid one-time activation must succeed.");
     const activationBody = await activated.json();
     assert.equal(activationBody.valid, true);
     assert.equal(activationBody.entitlement.claims.studentId, "student-1");
     assert.equal(activationBody.entitlement.claims.gradeScope, "grade6");
+    assert.equal(activationBody.entitlement.claims.deviceKeyId, deviceKeyId, "Signed entitlement must include the device key binding.");
 
     const verifier = crypto.createVerify("RSA-SHA256");
     verifier.update(JSON.stringify(activationBody.entitlement.claims));
@@ -1076,7 +1081,87 @@ async function main() {
     const stored = db.prepare("SELECT status, license_id FROM activation_codes WHERE code_hash = ?").get(codeHash);
     assert.equal(stored.status, "used");
     assert.equal(stored.license_id, activationBody.entitlement.claims.licenseId);
+    const boundLicense = db.prepare("SELECT device_key_id, device_public_key_jwk FROM licenses WHERE license_id = ?").get(stored.license_id);
+    assert.equal(boundLicense.device_key_id, deviceKeyId, "Device key ID must be committed with the license.");
+    assert.deepEqual(JSON.parse(boundLicense.device_public_key_jwk), devicePublicKeyJwk, "Device public key must be committed with the license.");
     assert.equal(db.prepare("SELECT activation_status FROM student_accounts WHERE student_id = 'student-1'").get().activation_status, "active", "Successful activation must mark the profile active.");
+
+
+    const registerDevice = await request(worker, env, "/api/students/device/register", "POST", {
+        licenseId: stored.license_id, studentId: "student-1", installationBinding: "install-1",
+        deviceId: deviceKeyId, publicKey: devicePublicKeyJwk
+    });
+    assert.equal(registerDevice.status, 200, "The pre-bound device key must register for progress sync.");
+    const wrongDevice = await request(worker, env, "/api/students/device/register", "POST", {
+        licenseId: stored.license_id, studentId: "student-1", installationBinding: "install-1",
+        deviceId: "attacker-device", publicKey: devicePublicKeyJwk
+    });
+    assert.equal(wrongDevice.status, 403, "A different device ID must not claim an activated license.");
+    const challengeResponse = await request(worker, env, "/api/students/sync/challenge", "POST", {
+        licenseId: stored.license_id, deviceId: deviceKeyId
+    });
+    assert.equal(challengeResponse.status, 200, "A valid bound device must receive a one-time challenge.");
+    const challengeBody = await challengeResponse.json();
+    const snapshot = {
+        schemaVersion: 1,
+        generatedAt: new Date().toISOString(),
+        statistics: { overall: { totalActivities: 1, totalScore: 90, averageScore: 90, bestScore: 90, totalCorrect: 9, totalWrong: 1 }, subjects: {}, chapters: {}, activities: {} },
+        dailyLearning: { days: {}, currentStreak: 1, bestStreak: 1, lastCompletedDate: new Date().toISOString().slice(0,10) }
+    };
+    const canonical = value => {
+        if (value === null || typeof value !== "object") return JSON.stringify(value);
+        if (Array.isArray(value)) return "[" + value.map(canonical).join(",") + "]";
+        return "{" + Object.keys(value).sort().map(key => JSON.stringify(key) + ":" + canonical(value[key])).join(",") + "}";
+    };
+    const timestamp = Date.now();
+    const signedText = challengeBody.nonce + "." + String(timestamp) + "." + canonical(snapshot);
+    const signature = crypto.sign("sha256", Buffer.from(signedText), { key: devicePair.privateKey, dsaEncoding: "ieee-p1363" }).toString("base64");
+    const syncPayload = { licenseId: stored.license_id, deviceId: deviceKeyId, nonce: challengeBody.nonce, timestamp, signature, snapshot };
+    const invalidProof = await request(worker, env, "/api/students/progress/sync", "POST", {
+        ...syncPayload, signature: Buffer.alloc(64).toString("base64")
+    });
+    assert.equal(invalidProof.status, 401, "An invalid device signature must be rejected.");
+    const invalidSignature = await request(worker, env, "/api/students/progress/sync", "POST", {
+        ...syncPayload, signature: Buffer.from("invalid-signature").toString("base64")
+    });
+    assert.equal(invalidSignature.status, 401, "A request with an invalid device signature must be rejected without consuming its challenge.");
+    const synced = await request(worker, env, "/api/students/progress/sync", "POST", syncPayload);
+    assert.equal(synced.status, 200, "A signed progress snapshot must be accepted.");
+    assert.equal(Number(db.prepare("SELECT COUNT(*) AS count FROM student_progress_snapshots WHERE student_id='student-1'").get().count), 1);
+    const replay = await request(worker, env, "/api/students/progress/sync", "POST", syncPayload);
+    assert.equal(replay.status, 409, "A consumed challenge must reject replayed progress.");
+    const unauthenticatedReport = await request(worker, env, "/api/guardians/students/student-1/report", "GET", undefined);
+    assert.equal(unauthenticatedReport.status, 401, "Guardian report API must require an authenticated guardian.");
+
+    const reportGuardianNow = new Date().toISOString();
+    const reportGuardianId = "guardian-progress-report-test";
+    const reportContactId = "guardian-progress-report-contact";
+    const reportToken = crypto.randomBytes(32).toString("hex");
+    const reportSessionHash = await sha256(reportToken);
+    db.prepare("INSERT INTO guardian_accounts (guardian_account_id, full_name, status, created_at, updated_at) VALUES (?, ?, 'active', ?, ?)")
+        .run(reportGuardianId, "Guardian Progress Report Test", reportGuardianNow, reportGuardianNow);
+    db.prepare("INSERT INTO guardian_contacts (contact_id, guardian_account_id, contact_type, normalized_value, display_value, status, verified_at, created_at, updated_at) VALUES (?, ?, 'mobile', ?, ?, 'verified', ?, ?, ?)")
+        .run(reportContactId, reportGuardianId, "+989120000211", "09120000211", reportGuardianNow, reportGuardianNow, reportGuardianNow);
+    db.prepare("INSERT INTO guardian_sessions (session_hash, guardian_account_id, contact_id, created_at, expires_at) VALUES (?, ?, ?, ?, ?)")
+        .run(reportSessionHash, reportGuardianId, reportContactId, reportGuardianNow, new Date(Date.now() + 3600000).toISOString());
+    db.prepare("INSERT INTO guardian_student_links (guardian_account_id, student_id, relationship, status, created_at, updated_at) VALUES (?, ?, 'guardian', 'active', ?, ?)")
+        .run(reportGuardianId, "student-1", reportGuardianNow, reportGuardianNow);
+    const authorizedReport = await worker.fetch(new Request(
+        "https://api.example.test/api/guardians/students/student-1/report",
+        { method: "GET", headers: { Origin: env.APP_ORIGIN, Authorization: "Bearer " + reportToken } }
+    ), env);
+    assert.equal(authorizedReport.status, 200, "An actively linked guardian must receive the report.");
+    const authorizedReportBody = await authorizedReport.json();
+    assert.equal(authorizedReportBody.available, true);
+    assert.equal(authorizedReportBody.reports[0].report.statistics.overall.totalActivities, 1);
+
+    db.prepare("UPDATE guardian_student_links SET status='revoked', updated_at=? WHERE guardian_account_id=? AND student_id=?")
+        .run(new Date().toISOString(), reportGuardianId, "student-1");
+    const revokedReport = await worker.fetch(new Request(
+        "https://api.example.test/api/guardians/students/student-1/report",
+        { method: "GET", headers: { Origin: env.APP_ORIGIN, Authorization: "Bearer " + reportToken } }
+    ), env);
+    assert.equal(revokedReport.status, 404, "A revoked guardian-student link must deny report access.");
 
     const status = await request(worker, env, "/api/licenses/status?licenseId=" + encodeURIComponent(stored.license_id), "GET");
     assert.equal(status.status, 200);
@@ -1254,6 +1339,30 @@ async function main() {
         "Guardian A must never receive Guardian B's linked student.");
     assert.deepEqual(guardianBStudents.map(student => student.studentId), [guardianStudentB],
         "Guardian B must never receive Guardian A's linked student.");
+
+    const guardianAId = db.prepare("SELECT g.guardian_account_id FROM guardian_accounts g JOIN guardian_contacts c ON c.guardian_account_id=g.guardian_account_id WHERE c.normalized_value='+989120007891'").get().guardian_account_id;
+    const reportLicenseId = "lic_guardian_report_synthetic";
+    const reportNow = new Date().toISOString();
+    db.prepare("INSERT INTO licenses (license_id,product_id,student_id,grade_id,academic_year,valid_from,valid_until,installation_binding,status,entitlement_json,created_at) VALUES (?,'tahouri-edu',?,'grade6',?,?,?,?,'active','{}',?)")
+        .run(reportLicenseId, guardianStudentA, String(year), reportNow, new Date(Date.now()+86400000).toISOString(), "guardian-report-device", reportNow);
+    const reportPayload = JSON.stringify({
+        schemaVersion:1, generatedAt:reportNow,
+        statistics:{overall:{totalActivities:3,totalScore:240,averageScore:80,totalCorrect:24,totalWrong:6},subjects:{},chapters:{},activities:{}},
+        dailyLearning:{days:{},currentStreak:2,bestStreak:3,lastCompletedDate:reportNow.slice(0,10)}
+    });
+    db.prepare("INSERT INTO student_progress_snapshots (snapshot_id,student_id,license_id,device_key_id,schema_version,snapshot_date,payload_json,payload_hash,created_at) VALUES (?,?,?,?,1,?,?,?,?)")
+        .run("snapshot_guardian_report_a",guardianStudentA,reportLicenseId,"device-guardian-report-a",reportNow.slice(0,10),reportPayload,await sha256(reportPayload),reportNow);
+    const activeGuardianReport = await guardianApi("/api/guardians/students/"+guardianStudentA+"/report","GET",undefined,guardianAToken);
+    assert.equal(activeGuardianReport.status,200,"An active linked guardian must read the student's report.");
+    const activeGuardianReportBody = await activeGuardianReport.json();
+    assert.equal(activeGuardianReportBody.available,true);
+    assert.equal(activeGuardianReportBody.reports[0].report.statistics.overall.totalActivities,3);
+    const crossGuardianReport = await guardianApi("/api/guardians/students/"+guardianStudentA+"/report","GET",undefined,guardianBToken);
+    assert.equal(crossGuardianReport.status,404,"A different guardian must not read an unlinked student's report.");
+    db.prepare("UPDATE guardian_student_links SET status='revoked',updated_at=? WHERE guardian_account_id=? AND student_id=?")
+        .run(new Date().toISOString(),guardianAId,guardianStudentA);
+    const revokedGuardianReport = await guardianApi("/api/guardians/students/"+guardianStudentA+"/report","GET",undefined,guardianAToken);
+    assert.equal(revokedGuardianReport.status,404,"A revoked guardian-student link must block report access.");
 
     const guardianALogout = await guardianApi("/api/guardians/logout", "POST", {}, guardianAToken);
     assert.equal(guardianALogout.status, 200);
