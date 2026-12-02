@@ -454,9 +454,9 @@ async function studentDeviceRegister(request,env,headers) {
  const license=await verifyStudentLicense(env,licenseId,studentId,binding);
  if(!license||license.status!=="active")return error("مجوز معتبر و فعال برای این پروفایل پیدا نشد.",403,headers);
  await crypto.subtle.importKey("jwk",jwk,{name:"ECDSA",namedCurve:"P-256"},false,["verify"]);
- if(license.deviceKeyId&&license.device_key_id!==deviceId)return error("این مجوز قبلاً به دستگاه دیگری متصل شده است؛ برای تغییر دستگاه به مدیریت مراجعه کنید.",409,headers);
- if(license.devicePublicKeyJwk&&license.device_public_key_jwk!==JSON.stringify(jwk))return error("کلید این دستگاه با کلید ثبت‌شده مطابقت ندارد.",409,headers);
- if(!license.device_key_id){
+ if(license.deviceKeyId&&license.deviceKeyId!==deviceId)return error("این مجوز قبلاً به دستگاه دیگری متصل شده است؛ برای تغییر دستگاه به مدیریت مراجعه کنید.",409,headers);
+ if(license.devicePublicKeyJwk&&license.devicePublicKeyJwk!==JSON.stringify(jwk))return error("کلید این دستگاه با کلید ثبت‌شده مطابقت ندارد.",409,headers);
+ if(!license.deviceKeyId){
   const changed=await env.DB.prepare("UPDATE licenses SET device_key_id=?,device_public_key_jwk=? WHERE license_id=? AND status='active' AND (device_key_id IS NULL OR device_key_id=?)")
    .bind(deviceId,JSON.stringify(jwk),licenseId,deviceId).run();
   if(Number(changed.meta?.changes||0)!==1)return error("ثبت کلید دستگاه هم‌زمان تغییر کرده است؛ دوباره تلاش کنید.",409,headers);
