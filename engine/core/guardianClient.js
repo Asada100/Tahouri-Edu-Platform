@@ -73,6 +73,15 @@
         return Array.isArray(result.students) ? result.students : [];
     }
 
+    async function getStudentProgress(studentId) {
+        const id = String(studentId || "").trim();
+        if (!id) throw new Error("شناسه دانش‌آموز مشخص نیست.");
+        const result = await request("/guardians/students/progress?studentId=" + encodeURIComponent(id), {
+            method: "GET", headers: {}
+        });
+        return Array.isArray(result.snapshots) ? result.snapshots : [];
+    }
+
     async function acceptInvitation(invitationToken) {
         const result = await request("/guardians/invitations/accept", {
             method: "POST",
@@ -95,7 +104,7 @@
     }
 
     window.TahouriGuardianClient = Object.freeze({
-        requestOtp, verifyOtp, getSession, getStudents, acceptInvitation, logout, isAuthenticatedInMemory
+        requestOtp, verifyOtp, getSession, getStudents, getStudentProgress, acceptInvitation, logout, isAuthenticatedInMemory
     });
     console.log("Tahouri Guardian Client Ready");
 })();
