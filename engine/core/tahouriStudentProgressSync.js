@@ -72,9 +72,16 @@
   })});
  }
  let timer=null;
- function schedule(){if(timer)clearTimeout(timer);timer=setTimeout(()=>{timer=null;
-  sync().then(x=>console.log("Tahouri progress sync:",x)).catch(e=>console.warn("Tahouri progress sync deferred:",e.message));
- },1800);}
+ function schedule(){
+  if(timer)clearTimeout(timer);
+  const scheduledStudentId=String(window.ProfileManager?.get?.()?.studentId||"");
+  timer=setTimeout(()=>{
+   timer=null;
+   const currentStudentId=String(window.ProfileManager?.get?.()?.studentId||"");
+   if(!scheduledStudentId||currentStudentId!==scheduledStudentId)return;
+   sync().then(x=>console.log("Tahouri progress sync:",x)).catch(e=>console.warn("Tahouri progress sync deferred:",e.message));
+  },1800);
+ }
  window.TahouriStudentProgressSync={sync,schedule,prepareActivation};
  console.log("Tahouri Student Progress Sync v1.0 Ready");
 })();
