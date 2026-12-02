@@ -461,11 +461,28 @@ async function studentProgressUpload(request, env, headers) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(snapshotDate) || !Number.isFinite(Date.parse(snapshotDate + "T00:00:00Z"))) {
     return error("تاریخ گزارش معتبر نیست.", 400, headers);
   }
+  const reportDay = Date.parse(snapshotDate + "T00:00:00Z");
+  const todayUtc = Date.parse(new Date().toISOString().slice(0, 10) + "T00:00:00Z");
+  if (Math.abs(reportDay - todayUtc) > 2 * 86400000) {
+    return error("تاریخ گزارش خارج از بازه مجاز است.", 400, headers);
+  }
   if (Number(body.schemaVersion) !== 1 || !body.snapshot || typeof body.snapshot !== "object" || Array.isArray(body.snapshot)) {
     return error("ساختار گزارش پشتیبانی نمی‌شود.", 400, headers);
   }
   const payloadJson = JSON.stringify(body.snapshot);
   if (payloadJson.length > 48000) return error("حجم گزارش بیش از حد مجاز است.", 413, headers);
+  if (!body.snapshot.statistics || !body.snapshot.statistics.overall ||
+      !body.snapshot.learning || !body.snapshot.student ||
+      String(body.snapshot.student.gradeId || "") !== String(claims.gradeScope)) {
+    return error("گزارش با پایه و ساختار مجوز دانش‌آموز سازگار نیست.", 400, headers);
+  }
+  const since = new Date(Date.now() - 60000).toISOString();
+  const recentCount = await env.DB.prepare(
+    "SELECT COUNT(*) AS count FROM student_progress_snapshots WHERE license_id = ? AND created_at >= ?"
+  ).bind(claims.licenseId, since).first();
+  if (Number(recentCount?.count || 0) >= 30) {
+    return error("تعداد همگام‌سازی‌ها بیش از حد مجاز است؛ کمی بعد دوباره تلاش کنید.", 429, headers);
+  }
   const signedValue = JSON.stringify({
     snapshotId, schemaVersion: 1, snapshotDate, studentId: claims.studentId,
     licenseId: claims.licenseId, snapshot: body.snapshot
