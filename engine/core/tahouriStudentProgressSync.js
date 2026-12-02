@@ -33,12 +33,16 @@
   value={deviceId:crypto.randomUUID(),keyPair,publicKey:await crypto.subtle.exportKey("jwk",keyPair.publicKey)};
   await save(value);return value;
  }
+ async function prepareActivation(){
+  const d=await device();
+  return {deviceKeyId:d.deviceId,devicePublicKeyJwk:d.publicKey};
+ }
  function identity(){
   const profile=window.ProfileManager?.get?.(), envelope=window.LicenseManager?.getRemoteEntitlement?.(),claims=envelope?.claims;
   if(!profile?.studentId||!claims?.licenseId||claims.studentId!==String(profile.studentId)||
    claims.gradeScope!==String(profile.grade||profile.gradeId||"")||!claims.installationBinding)
    throw new Error("مجوز امضاشده و منطبق با پروفایل فعال لازم است.");
-  return {studentId:String(profile.studentId),licenseId:claims.licenseId,installationBinding:claims.installationBinding};
+  return {studentId:String(profile.studentId),licenseId:claims.licenseId,installationBinding:claims.installationBinding,deviceKeyId:claims.deviceKeyId};
  }
  async function snapshot(){
   if(!window.StatisticsManager||!window.DailyLearningStreak)throw new Error("مدیران آمار آموزشی آماده نیستند.");
@@ -50,6 +54,7 @@
  async function sync(){
   if(!apiBase()||!window.TahouriServiceConfig?.enabled)return {skipped:true,reason:"preview-api-not-configured"};
   const who=identity(),d=await device();
+  if(!who.deviceKeyId||who.deviceKeyId!==d.deviceId)throw new Error("این مجوز با کلید دستگاه فعلی صادر نشده است؛ برای همگام‌سازی باید مجوز جدید فعال شود.");
   await request("/api/students/device/register",{method:"POST",body:JSON.stringify({...who,deviceId:d.deviceId,publicKey:d.publicKey})});
   const challenge=await request("/api/students/sync/challenge",{method:"POST",body:JSON.stringify({deviceId:d.deviceId,licenseId:who.licenseId})});
   const data=await snapshot(),timestamp=Date.now();
@@ -63,6 +68,6 @@
  function schedule(){if(timer)clearTimeout(timer);timer=setTimeout(()=>{timer=null;
   sync().then(x=>console.log("Tahouri progress sync:",x)).catch(e=>console.warn("Tahouri progress sync deferred:",e.message));
  },1800);}
- window.TahouriStudentProgressSync={sync,schedule};
+ window.TahouriStudentProgressSync={sync,schedule,prepareActivation};
  console.log("Tahouri Student Progress Sync v1.0 Ready");
 })();
