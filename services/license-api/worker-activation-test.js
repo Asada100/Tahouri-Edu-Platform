@@ -1106,7 +1106,7 @@ async function main() {
         "/api/guardians/students/progress?studentId=student-1", "GET");
     assert.equal(unauthenticatedReport.status, 401, "Guardian progress report must require a guardian session.");
 
-    const guardianNow = new Date().toISOString();
+    const progressGuardianNow = new Date().toISOString();
     const guardianId = "guardian-progress-test";
     const contactId = "guardian-progress-contact";
     const guardianToken = crypto.randomBytes(32).toString("hex");
