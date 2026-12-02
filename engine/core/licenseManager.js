@@ -1669,8 +1669,12 @@
             );
             if (!verified.valid) return {valid:false,message:verified.reason || "مجوز آنلاین معتبر نیست."};
             const claims = verified.claims;
-            if (deviceBinding && claims.deviceKeyId !== deviceBinding.deviceKeyId) {
-                return { valid: false, message: "کلید دستگاه در مجوز امضاشده ثبت نشده است؛ همگام‌سازی آمار فعال نشد." };
+            if (deviceBinding && claims.deviceKeyId && claims.deviceKeyId !== deviceBinding.deviceKeyId) {
+                return { valid: false, message: "کلید دستگاه در مجوز امضاشده با این دستگاه مطابقت ندارد." };
+            }
+            if (window.TahouriServiceConfig?.mode === "preview" &&
+                (!deviceBinding || claims.deviceKeyId !== deviceBinding.deviceKeyId)) {
+                return { valid: false, message: "کلید دستگاه در مجوز آزمایشی ثبت نشده است؛ همگام‌سازی آمار فعال نشد." };
             }
             const expectedStudentId = String(studentId || getActiveStudentId() || "").trim();
             const expectedGradeId = String(gradeId || "").trim();
