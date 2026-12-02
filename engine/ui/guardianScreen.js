@@ -32,6 +32,7 @@
     <h2 id="guardianWelcome"></h2>
     <h3>دانش‌آموزان متصل</h3>
     <ul id="guardianStudents"></ul>
+    <section id="guardianProgressReport" aria-live="polite" hidden></section>
     <label for="guardianInvitation">کد دعوت دانش‌آموز</label>
     <input id="guardianInvitation" type="text" autocomplete="off" maxlength="128">
     <button id="guardianAcceptInvitation" type="button">اتصال دانش‌آموز</button>
@@ -44,6 +45,61 @@
             const $ = id => document.getElementById(id);
             const status = message => { $("guardianStatus").textContent = message || ""; };
             const busy = (id, value) => { $(id).disabled = Boolean(value); };
+
+            const renderProgress = async student => {
+                const report = $("guardianProgressReport");
+                report.replaceChildren();
+                report.hidden = false;
+                const heading = document.createElement("h3");
+                heading.textContent = "گزارش آموزشی — " + String(student.fullName || "دانش‌آموز");
+                report.appendChild(heading);
+                try {
+                    const snapshots = await TahouriGuardianClient.getStudentProgress(student.studentId);
+                    if (!snapshots.length) {
+                        const empty = document.createElement("p");
+                        empty.textContent = "هنوز گزارشی از فعالیت‌های این دانش‌آموز به سرور همگام‌سازی نشده است.";
+                        report.appendChild(empty);
+                        return;
+                    }
+                    const latest = snapshots[0];
+                    const payload = latest.payload || {};
+                    const overall = payload.statistics?.overall || {};
+                    const learning = payload.learning || {};
+                    const summary = document.createElement("p");
+                    summary.textContent =
+                        "فعالیت‌ها: " + Number(overall.totalActivities || 0) +
+                        " | امتیاز کل: " + Number(overall.totalScore || 0) +
+                        " | میانگین: " + Number(overall.averageScore || 0) +
+                        " | پاسخ درست: " + Number(overall.totalCorrect || 0) +
+                        " | پاسخ نادرست: " + Number(overall.totalWrong || 0);
+                    report.appendChild(summary);
+                    const streak = document.createElement("p");
+                    streak.textContent = "استمرار فعلی: " + Number(learning.currentStreak || 0) +
+                        " روز | بهترین استمرار: " + Number(learning.bestStreak || 0) + " روز";
+                    report.appendChild(streak);
+                    const synced = document.createElement("p");
+                    synced.textContent = "آخرین همگام‌سازی: " + String(latest.syncedAt || "نامشخص");
+                    report.appendChild(synced);
+                    const subjects = payload.statistics?.subjects || {};
+                    const subjectList = document.createElement("ul");
+                    Object.values(subjects).slice(0, 12).forEach(value => {
+                        const item = document.createElement("li");
+                        item.textContent = String(value.subjectId || "درس") +
+                            " — فعالیت: " + Number(value.totalActivities || 0) +
+                            "، میانگین امتیاز: " + Number(value.averageScore || 0);
+                        subjectList.appendChild(item);
+                    });
+                    if (subjectList.childElementCount) {
+                        const title = document.createElement("h4");
+                        title.textContent = "عملکرد درس‌ها";
+                        report.append(title, subjectList);
+                    }
+                } catch (error) {
+                    const message = document.createElement("p");
+                    message.textContent = error.message || "دریافت گزارش انجام نشد.";
+                    report.appendChild(message);
+                }
+            };
 
             const renderStudents = async () => {
                 const students = await TahouriGuardianClient.getStudents();
@@ -61,7 +117,11 @@
                     name.textContent = String(student.fullName || "دانش‌آموز");
                     const grade = document.createElement("span");
                     grade.textContent = student.gradeId ? " — پایه " + String(student.gradeId) : "";
-                    item.append(name, grade);
+                    const reportButton = document.createElement("button");
+                    reportButton.type = "button";
+                    reportButton.textContent = "مشاهده گزارش آموزشی";
+                    reportButton.addEventListener("click", () => renderProgress(student));
+                    item.append(name, grade, reportButton);
                     list.appendChild(item);
                 });
             };
