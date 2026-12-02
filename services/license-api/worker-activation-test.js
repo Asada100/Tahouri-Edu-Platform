@@ -8,7 +8,7 @@ const crypto = require("node:crypto");
 const { DatabaseSync } = require("node:sqlite");
 
 const db = new DatabaseSync(":memory:");
-for (const file of ["migrations/0001_initial_schema.sql", "migrations/0002_admin_login_attempts.sql", "migrations/0003_activation_integrity_indexes.sql", "migrations/0004_student_accounts.sql", "migrations/0005_student_activation_status.sql", "migrations/0006_guardian_accounts_and_otp.sql", "migrations/0007_guardian_sessions.sql", "migrations/0008_guardian_student_invitations.sql", "migrations/0009_guardian_pending_contact_unique.sql", "migrations/0010_student_progress_snapshots.sql"]) {
+for (const file of ["migrations/0001_initial_schema.sql", "migrations/0002_admin_login_attempts.sql", "migrations/0003_activation_integrity_indexes.sql", "migrations/0004_student_accounts.sql", "migrations/0005_student_activation_status.sql", "migrations/0006_guardian_accounts_and_otp.sql", "migrations/0007_guardian_sessions.sql", "migrations/0008_guardian_student_invitations.sql", "migrations/0009_guardian_pending_contact_unique.sql", "migrations/0010_student_progress_snapshots.sql", "migrations/0011_student_sync_challenges.sql"]) {
     db.exec(fs.readFileSync(path.join(__dirname, file), "utf8"));
 }
 
@@ -64,7 +64,7 @@ async function request(worker, env, pathName, method, body, origin = "https://as
 
 async function main() {
     const migrations = db.prepare("SELECT MAX(version) AS version FROM schema_migrations").get();
-    assert.equal(Number(migrations.version), 10, "D1 migrations must create the version-10 device-bound progress snapshot schema.");
+    assert.equal(Number(migrations.version), 11, "D1 migrations must create the version-11 one-time sync challenge schema.");
 
     const pair = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
     const privatePem = pair.privateKey.export({ type: "pkcs8", format: "pem" });
@@ -1059,14 +1059,19 @@ async function main() {
     assert.equal(Number(db.prepare("SELECT COUNT(*) AS count FROM licenses WHERE code_hash = ?").get().count), 0,
         "A losing activation race must not create a license.");
 
+    const devicePair = crypto.generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+    const devicePublicKeyJwk = devicePair.publicKey.export({ format: "jwk" });
+    const deviceKeyId = "device-test-1";
     const activated = await request(worker, env, "/api/licenses/activate", "POST", {
-        code, gradeId: "grade6", studentId: "student-1", installationId: "install-1"
+        code, gradeId: "grade6", studentId: "student-1", installationId: "install-1",
+        deviceKeyId, devicePublicKeyJwk
     });
     assert.equal(activated.status, 200, "Valid one-time activation must succeed.");
     const activationBody = await activated.json();
     assert.equal(activationBody.valid, true);
     assert.equal(activationBody.entitlement.claims.studentId, "student-1");
     assert.equal(activationBody.entitlement.claims.gradeScope, "grade6");
+    assert.equal(activationBody.entitlement.claims.deviceKeyId, deviceKeyId, "Signed entitlement must include the device key binding.");
 
     const verifier = crypto.createVerify("RSA-SHA256");
     verifier.update(JSON.stringify(activationBody.entitlement.claims));
@@ -1076,7 +1081,49 @@ async function main() {
     const stored = db.prepare("SELECT status, license_id FROM activation_codes WHERE code_hash = ?").get(codeHash);
     assert.equal(stored.status, "used");
     assert.equal(stored.license_id, activationBody.entitlement.claims.licenseId);
+    const boundLicense = db.prepare("SELECT device_key_id, device_public_key_jwk FROM licenses WHERE license_id = ?").get(stored.license_id);
+    assert.equal(boundLicense.device_key_id, deviceKeyId, "Device key ID must be committed with the license.");
+    assert.deepEqual(JSON.parse(boundLicense.device_public_key_jwk), devicePublicKeyJwk, "Device public key must be committed with the license.");
     assert.equal(db.prepare("SELECT activation_status FROM student_accounts WHERE student_id = 'student-1'").get().activation_status, "active", "Successful activation must mark the profile active.");
+
+
+    const registerDevice = await request(worker, env, "/api/students/device/register", "POST", {
+        licenseId: stored.license_id, studentId: "student-1", installationBinding: "install-1",
+        deviceId: deviceKeyId, publicKey: devicePublicKeyJwk
+    });
+    assert.equal(registerDevice.status, 200, "The pre-bound device key must register for progress sync.");
+    const wrongDevice = await request(worker, env, "/api/students/device/register", "POST", {
+        licenseId: stored.license_id, studentId: "student-1", installationBinding: "install-1",
+        deviceId: "attacker-device", publicKey: devicePublicKeyJwk
+    });
+    assert.equal(wrongDevice.status, 403, "A different device ID must not claim an activated license.");
+    const challengeResponse = await request(worker, env, "/api/students/sync/challenge", "POST", {
+        licenseId: stored.license_id, deviceId: deviceKeyId
+    });
+    assert.equal(challengeResponse.status, 200, "A valid bound device must receive a one-time challenge.");
+    const challengeBody = await challengeResponse.json();
+    const snapshot = {
+        schemaVersion: 1,
+        generatedAt: new Date().toISOString(),
+        statistics: { overall: { totalActivities: 1, totalScore: 90, averageScore: 90, bestScore: 90, totalCorrect: 9, totalWrong: 1 }, subjects: {}, chapters: {}, activities: {} },
+        dailyLearning: { days: {}, currentStreak: 1, bestStreak: 1, lastCompletedDate: new Date().toISOString().slice(0,10) }
+    };
+    const canonical = value => {
+        if (value === null || typeof value !== "object") return JSON.stringify(value);
+        if (Array.isArray(value)) return "[" + value.map(canonical).join(",") + "]";
+        return "{" + Object.keys(value).sort().map(key => JSON.stringify(key) + ":" + canonical(value[key])).join(",") + "}";
+    };
+    const timestamp = Date.now();
+    const signedText = challengeBody.nonce + "." + String(timestamp) + "." + canonical(snapshot);
+    const signature = crypto.sign("sha256", Buffer.from(signedText), { key: devicePair.privateKey, dsaEncoding: "ieee-p1363" }).toString("base64");
+    const syncPayload = { licenseId: stored.license_id, deviceId: deviceKeyId, nonce: challengeBody.nonce, timestamp, signature, snapshot };
+    const synced = await request(worker, env, "/api/students/progress/sync", "POST", syncPayload);
+    assert.equal(synced.status, 200, "A signed progress snapshot must be accepted.");
+    assert.equal(Number(db.prepare("SELECT COUNT(*) AS count FROM student_progress_snapshots WHERE student_id='student-1'").get().count), 1);
+    const replay = await request(worker, env, "/api/students/progress/sync", "POST", syncPayload);
+    assert.equal(replay.status, 409, "A consumed challenge must reject replayed progress.");
+    const unauthenticatedReport = await request(worker, env, "/api/guardians/students/student-1/report", "GET", undefined);
+    assert.equal(unauthenticatedReport.status, 401, "Guardian report API must require an authenticated guardian.");
 
     const status = await request(worker, env, "/api/licenses/status?licenseId=" + encodeURIComponent(stored.license_id), "GET");
     assert.equal(status.status, 200);
