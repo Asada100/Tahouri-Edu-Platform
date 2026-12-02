@@ -13,7 +13,7 @@
         mode: "production",
         apiBaseUrl: "https://tahouri-license-api.asadtahouri1986.workers.dev/api",
         // Preview-only runtime injection. Empty by default; never fall back to the production license API.
-        guardianApiBaseUrl: String(window.TAHOURI_GUARDIAN_API_BASE_URL || "").replace(/\/$/, ""),
+        guardianApiBaseUrl: (() => { const value = String(window.TAHOURI_GUARDIAN_API_BASE_URL || ""); return value.endsWith("/") ? value.slice(0, -1) : value; })(),
         requestTimeoutMs: 8000,
         appVersion: "5.1.0",
         updateManifestUrl: "",
