@@ -47,8 +47,15 @@
  async function snapshot(){
   if(!window.StatisticsManager||!window.DailyLearningStreak)throw new Error("مدیران آمار آموزشی آماده نیستند.");
   StatisticsManager.ensureProfileContext?.();DailyLearningStreak.syncProfile?.();
-  const statistics=StatisticsManager.get(),dailyLearning=DailyLearningStreak.state;
-  if(!statistics||!dailyLearning)throw new Error("داده‌های آمار آموزشی در دسترس نیست.");
+  const statistics={
+   overall:StatisticsManager.get(),
+   subjects:StatisticsManager.getSubjects(),
+   chapters:StatisticsManager.getChapters(),
+   activities:StatisticsManager.getActivities()
+  };
+  const dailyLearning=DailyLearningStreak.state;
+  if(!statistics.overall||!statistics.subjects||!statistics.chapters||!statistics.activities||!dailyLearning)
+   throw new Error("داده‌های آمار آموزشی در دسترس نیست.");
   return {schemaVersion:1,generatedAt:new Date().toISOString(),statistics,dailyLearning};
  }
  async function sync(){
