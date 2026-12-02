@@ -508,13 +508,6 @@ async function guardianStudentReport(request,env,studentId,headers) {
  const reports=(rows.results||[]).map(row=>{let payload=null;try{payload=JSON.parse(row.payloadJson);}catch{}return {snapshotId:row.snapshotId,schemaVersion:row.schemaVersion,snapshotDate:row.snapshotDate,createdAt:row.createdAt,report:payload};});
  return json({ok:true,available:reports.length>0,studentId,reports},200,headers);
 }
- const link=await env.DB.prepare("SELECT 1 AS allowed FROM guardian_student_links l JOIN student_accounts s ON s.student_id=l.student_id WHERE l.guardian_account_id=? AND l.student_id=? AND l.status='active' AND s.status='active'").bind(guardian.guardianAccountId,studentId).first();
- if(!link)return error("گزارش این دانش‌آموز در دسترس نیست.",404,headers);
- const row=await env.DB.prepare("SELECT schema_version AS schemaVersion,snapshot_json AS snapshotJson,last_synced_at AS lastSyncedAt FROM student_progress_snapshots WHERE student_id=?").bind(studentId).first();
- if(!row)return json({ok:true,available:false,studentId,report:null},200,headers);
- let report;try{report=JSON.parse(row.snapshotJson);}catch{return error("گزارش ذخیره‌شده قابل خواندن نیست.",500,headers);}
- return json({ok:true,available:true,studentId,schemaVersion:row.schemaVersion,lastSyncedAt:row.lastSyncedAt,report},200,headers);
-}
 
 async function guardianStudentLinks(request, env, headers) {
   const guardian = await guardianIdentity(request, env);
