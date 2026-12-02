@@ -1070,6 +1070,14 @@ async function main() {
     assert.equal(activationBody.valid, true);
     assert.equal(activationBody.entitlement.claims.studentId, "student-1");
     assert.equal(activationBody.entitlement.claims.gradeScope, "grade6");
+    const activationRetry = await request(worker, env, "/api/licenses/activate", "POST", {
+        code, gradeId: "grade6", studentId: "student-1", installationId: "install-1",
+        devicePublicKeyJwk
+    });
+    assert.equal(activationRetry.status, 200, "A retry with the same device proof key must recover the original entitlement.");
+    const retryBody = await activationRetry.json();
+    assert.equal(retryBody.replay, true);
+    assert.equal(retryBody.entitlement.claims.licenseId, activationBody.entitlement.claims.licenseId);
     assert.match(activationBody.entitlement.claims.deviceKeyId, /^[a-f0-9]{64}$/,
         "The signed entitlement must bind the device proof key.");
     const storedDevice = db.prepare("SELECT device_key_id, device_public_key_jwk FROM licenses WHERE license_id = ?")
