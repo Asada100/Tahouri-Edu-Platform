@@ -1352,9 +1352,6 @@ async function main() {
     });
     db.prepare("INSERT INTO student_progress_snapshots (snapshot_id,student_id,license_id,device_key_id,schema_version,snapshot_date,payload_json,payload_hash,created_at) VALUES (?,?,?,?,1,?,?,?,?)")
         .run("snapshot_guardian_report_a",guardianStudentA,reportLicenseId,"device-guardian-report-a",reportNow.slice(0,10),reportPayload,await sha256(reportPayload),reportNow);
-    const reportLinkNow = new Date().toISOString();
-    db.prepare("INSERT INTO guardian_student_links (guardian_account_id,student_id,relationship,status,created_at,updated_at) VALUES (?,?,'guardian','active',?,?)")
-        .run(guardianAId,guardianStudentA,reportLinkNow,reportLinkNow);
     const activeGuardianReport = await guardianApi("/api/guardians/students/"+guardianStudentA+"/report","GET",undefined,guardianAToken);
     assert.equal(activeGuardianReport.status,200,"An active linked guardian must read the student's report.");
     const activeGuardianReportBody = await activeGuardianReport.json();
