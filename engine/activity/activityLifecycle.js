@@ -29,6 +29,12 @@ const ActivityLifecycle = {
     if(unlocks[activity.id]){ContentLockManager.unlock(unlocks[activity.id]);console.log("Unlocked:",unlocks[activity.id]);}
    }
    SessionManager.addActivity(result.score);StatisticsManager.addResult(activity,result);ActivityState.set("completed");
+   // Best-effort background sync after all local educational stores are updated.
+   if(window.TahouriProgressSync&&typeof window.TahouriProgressSync.sync==="function"){
+    window.TahouriProgressSync.sync().then(function(syncResult){
+     if(syncResult&&!syncResult.skipped) console.log("Tahouri progress sync accepted:",syncResult.snapshotId);
+    }).catch(function(error){console.warn("Tahouri progress sync deferred:",error.message);});
+   }
    // IMPORTANT: cleanup only after all completion consumers have read ActivityHistory.
    if(typeof ActivitySessionManager!=="undefined"&&typeof ActivitySessionManager.complete==="function") ActivitySessionManager.complete();
    // Completion is terminal until the user explicitly chooses a result action.
