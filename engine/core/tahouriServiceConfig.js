@@ -1,6 +1,6 @@
 // =====================================
 // Tahouri Service Configuration
-// Version 1.3
+// Version 1.4
 // =====================================
 // Central configuration only.
 // No secret belongs in this file.
