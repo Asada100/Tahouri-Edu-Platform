@@ -3,7 +3,7 @@
 (function () {
  "use strict";
  const DB_NAME="TahouriStudentSync", STORE="device";
- const apiBase=()=>String(window.TahouriServiceConfig?.apiBaseUrl||"").replace(/\/$/,"");
+ const apiBase=()=>String(window.TahouriServiceConfig?.guardianApiBaseUrl||"").replace(/\/$/,"");
  async function request(path,options){
   const response=await fetch(apiBase()+path,{...(options||{}),cache:"no-store",credentials:"omit",
    headers:{"Content-Type":"application/json",...((options&&options.headers)||{})}});
@@ -48,7 +48,7 @@
   return {schemaVersion:1,generatedAt:new Date().toISOString(),statistics,dailyLearning};
  }
  async function sync(){
-  if(!apiBase()||!window.TahouriServiceConfig?.enabled)return {skipped:true};
+  if(!apiBase()||!window.TahouriServiceConfig?.enabled)return {skipped:true,reason:"preview-api-not-configured"};
   const who=identity(),d=await device();
   await request("/api/students/device/register",{method:"POST",body:JSON.stringify({...who,deviceId:d.deviceId,publicKey:d.publicKey})});
   const challenge=await request("/api/students/sync/challenge",{method:"POST",body:JSON.stringify({deviceId:d.deviceId,licenseId:who.licenseId})});
