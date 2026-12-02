@@ -418,7 +418,7 @@ function canonicalJson(value) {
  return "{"+Object.keys(value).sort().map(k=>JSON.stringify(k)+":"+canonicalJson(value[k])).join(",")+"}";
 }
 function publicPemBytes(pem) {
- const raw=String(pem||"").replace(/-----BEGIN PUBLIC KEY-----|-----END PUBLIC KEY-----|\\s/g,"");
+ const raw=String(pem||"").replace(/-----BEGIN PUBLIC KEY-----|-----END PUBLIC KEY-----|\s/g,"");
  const binary=atob(raw); return Uint8Array.from(binary,c=>c.charCodeAt(0));
 }
 async function verifyStudentLicense(env,licenseId,studentId,installationBinding) {
