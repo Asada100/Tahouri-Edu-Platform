@@ -36,7 +36,7 @@ assert(
     indexHtml.includes("tahouriServiceConfig.js?v=1.4") &&
     indexHtml.includes("tahouriEntitlementVerifier.js?v=1.5") &&
     indexHtml.includes("tahouriLicenseClient.js?v=1.2") &&
-    indexHtml.includes("tahouriStudentProgressSync.js?v=1.0") &&
+    indexHtml.includes("tahouriStudentProgressSync.js?v=1.1") &&
     indexHtml.includes("profileScreen.js?v=5.1") &&
     indexHtml.includes("licenseManager.js?v=2.3") &&
     indexHtml.includes("activationGate.js?v=8.5") &&
