@@ -84,18 +84,18 @@ async function main() {
         GUARDIAN_OTP_TEST_MODE: "true",
         GUARDIAN_OTP_HMAC_SECRET: "worker-test-guardian-otp-hmac-secret-at-least-32-bytes"
     };
-    const adminPage = await worker.fetch(new Request("https://api.example.test/admin"), env);
-    assert.equal(adminPage.status, 200, "Admin route must serve the updated management panel.");
-    const adminHtml = await adminPage.text();
-    assert(adminHtml.includes('id="guardianInvitations"'), "Served admin page must contain the guardian invitations section.");
-    assert(adminHtml.includes('data-action="createGuardianInvitation"'), "Served admin page must expose invitation issuance.");
-    assert(adminHtml.includes('data-action="loadGuardianInvitations"'), "Served admin page must expose invitation refresh.");
-    const adminScriptResponse = await worker.fetch(new Request("https://api.example.test/admin.js"), env);
-    assert.equal(adminScriptResponse.status, 200, "Admin route must serve the updated JavaScript.");
-    const adminScript = await adminScriptResponse.text();
-    assert(adminScript.includes("async function createGuardianInvitation()"), "Admin JavaScript must implement invitation issuance.");
-    assert(adminScript.includes("async function loadGuardianInvitations()"), "Admin JavaScript must implement invitation listing.");
-    assert(adminScript.includes("async function revokeGuardianInvitation(button)"), "Admin JavaScript must implement invitation revocation.");
+    const guardianAdminPage = await worker.fetch(new Request("https://api.example.test/admin"), env);
+    assert.equal(guardianAdminPage.status, 200, "Admin route must serve the updated management panel.");
+    const guardianAdminHtml = await guardianAdminPage.text();
+    assert(guardianAdminHtml.includes('id="guardianInvitations"'), "Served admin page must contain the guardian invitations section.");
+    assert(guardianAdminHtml.includes('data-action="createGuardianInvitation"'), "Served admin page must expose invitation issuance.");
+    assert(guardianAdminHtml.includes('data-action="loadGuardianInvitations"'), "Served admin page must expose invitation refresh.");
+    const guardianAdminScriptResponse = await worker.fetch(new Request("https://api.example.test/admin.js"), env);
+    assert.equal(guardianAdminScriptResponse.status, 200, "Admin route must serve the updated JavaScript.");
+    const guardianAdminScript = await guardianAdminScriptResponse.text();
+    assert(guardianAdminScript.includes("async function createGuardianInvitation()"), "Admin JavaScript must implement invitation issuance.");
+    assert(guardianAdminScript.includes("async function loadGuardianInvitations()"), "Admin JavaScript must implement invitation listing.");
+    assert(guardianAdminScript.includes("async function revokeGuardianInvitation(button)"), "Admin JavaScript must implement invitation revocation.");
 
     // Real delivery remains disabled unless the explicit production kill-switch is enabled.
     const gatedEnv = {
