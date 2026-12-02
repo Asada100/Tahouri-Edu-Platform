@@ -75,6 +75,10 @@ async function main() {
     assert.equal((source.match(/onkeydown=/gi) || []).length, 0, "Cloudflare admin HTML must not contain inline keyboard handlers.");
     assert(source.includes("content-security-policy"), "Cloudflare admin route must set a strict CSP.");
     assert(source.includes("document.addEventListener"), "Admin actions must use delegated external JavaScript handlers.");
+    assert(source.includes('id="guardianInvitations"'), "Admin panel must render the guardian invitations section.");
+    assert(source.includes('data-action="createGuardianInvitation"'), "Admin panel must expose guardian invitation issuance.");
+    assert(source.includes('data-action="loadGuardianInvitations"'), "Admin panel must expose guardian invitation refresh.");
+    assert(source.includes("async function revokeGuardianInvitation"), "Admin panel must implement invitation revocation.");
     const worker = (await import(moduleUrl)).default;
     const env = {
         DB: D1, LICENSE_PRIVATE_KEY_PEM: privatePem, LICENSE_PUBLIC_KEY_PEM: publicPem,
@@ -84,7 +88,11 @@ async function main() {
         GUARDIAN_OTP_TEST_MODE: "true",
         GUARDIAN_OTP_HMAC_SECRET: "worker-test-guardian-otp-hmac-secret-at-least-32-bytes"
     };
-
+    const adminPage = await worker.fetch(new Request("https://api.example.test/admin"), env);
+    assert.equal(adminPage.status, 200, "Admin route must serve the updated management panel.");
+    const adminHtml = await adminPage.text();
+    assert(adminHtml.includes('id="guardianInvitations"'), "Served admin page must contain the guardian invitations section.");
+    assert(adminHtml.includes('data-action="createGuardianInvitation"'), "Served admin page must expose invitation issuance.");
 
     // Real delivery remains disabled unless the explicit production kill-switch is enabled.
     const gatedEnv = {
