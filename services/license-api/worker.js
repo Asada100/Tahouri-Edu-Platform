@@ -459,10 +459,12 @@ async function studentDeviceRegister(request,env,headers) {
 }
 async function studentSyncChallenge(request,env,headers) {
  if(!request.headers.get("Origin")||!allowedOrigin(request,env))return error("مبدأ درخواست مجاز نیست.",403,headers);
+ if(String(request.headers.get("Content-Type")||"").split(";")[0].trim().toLowerCase()!=="application/json")return error("نوع محتوای درخواست باید application/json باشد.",415,headers);
  const b=await bodyJson(request),deviceId=validIdentifier(b.deviceId,"deviceId"),licenseId=validIdentifier(b.licenseId,"licenseId");
  const row=await env.DB.prepare("SELECT student_id AS studentId,installation_binding AS installationBinding,device_key_id AS deviceKeyId FROM licenses WHERE license_id=? AND status='active'").bind(licenseId).first();
  if(!row||row.deviceKeyId!==deviceId||!await verifyStudentLicense(env,licenseId,row.studentId,row.installationBinding))return error("دستگاه یا مجوز معتبر نیست.",403,headers);
  const nonce=randomHex(32),now=Date.now(),expires=new Date(now+300000).toISOString();
+ await env.DB.prepare("DELETE FROM student_sync_challenges WHERE expires_at < ?").bind(new Date(now-86400000).toISOString()).run();
  await env.DB.prepare("INSERT INTO student_sync_challenges(nonce_hash,license_id,device_key_id,expires_at,created_at) VALUES(?,?,?,?,?)")
   .bind(await sha256(nonce),licenseId,deviceId,expires,new Date(now).toISOString()).run();
  return json({ok:true,nonce,expiresAt:expires},200,headers);
