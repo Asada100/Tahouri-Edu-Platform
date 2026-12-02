@@ -1121,6 +1121,10 @@ async function main() {
         ...syncPayload, signature: Buffer.alloc(64).toString("base64")
     });
     assert.equal(invalidProof.status, 401, "An invalid device signature must be rejected.");
+    const invalidSignature = await request(worker, env, "/api/students/progress/sync", "POST", {
+        ...syncPayload, signature: Buffer.from("invalid-signature").toString("base64")
+    });
+    assert.equal(invalidSignature.status, 401, "A request with an invalid device signature must be rejected without consuming its challenge.");
     const synced = await request(worker, env, "/api/students/progress/sync", "POST", syncPayload);
     assert.equal(synced.status, 200, "A signed progress snapshot must be accepted.");
     assert.equal(Number(db.prepare("SELECT COUNT(*) AS count FROM student_progress_snapshots WHERE student_id='student-1'").get().count), 1);
@@ -1335,6 +1339,33 @@ async function main() {
         "Guardian A must never receive Guardian B's linked student.");
     assert.deepEqual(guardianBStudents.map(student => student.studentId), [guardianStudentB],
         "Guardian B must never receive Guardian A's linked student.");
+
+    const guardianAId = db.prepare("SELECT g.guardian_account_id FROM guardian_accounts g JOIN guardian_contacts c ON c.guardian_account_id=g.guardian_account_id WHERE c.normalized_value='+989120007891'").get().guardian_account_id;
+    const reportLicenseId = "lic_guardian_report_synthetic";
+    const reportNow = new Date().toISOString();
+    db.prepare("INSERT INTO licenses (license_id,product_id,student_id,grade_id,academic_year,valid_from,valid_until,installation_binding,status,entitlement_json,created_at) VALUES (?,'tahouri-edu',?,'grade6',?,?,?,?,'active','{}',?)")
+        .run(reportLicenseId, guardianStudentA, String(year), reportNow, new Date(Date.now()+86400000).toISOString(), "guardian-report-device", reportNow);
+    const reportPayload = JSON.stringify({
+        schemaVersion:1, generatedAt:reportNow,
+        statistics:{overall:{totalActivities:3,totalScore:240,averageScore:80,totalCorrect:24,totalWrong:6},subjects:{},chapters:{},activities:{}},
+        dailyLearning:{days:{},currentStreak:2,bestStreak:3,lastCompletedDate:reportNow.slice(0,10)}
+    });
+    db.prepare("INSERT INTO student_progress_snapshots (snapshot_id,student_id,license_id,device_key_id,schema_version,snapshot_date,payload_json,payload_hash,created_at) VALUES (?,?,?,?,1,?,?,?,?)")
+        .run("snapshot_guardian_report_a",guardianStudentA,reportLicenseId,"device-guardian-report-a",reportNow.slice(0,10),reportPayload,await sha256(reportPayload),reportNow);
+    const reportLinkNow = new Date().toISOString();
+    db.prepare("INSERT INTO guardian_student_links (guardian_account_id,student_id,relationship,status,created_at,updated_at) VALUES (?,?,'guardian','active',?,?)")
+        .run(guardianAId,guardianStudentA,reportLinkNow,reportLinkNow);
+    const activeGuardianReport = await guardianApi("/api/guardians/students/"+guardianStudentA+"/report","GET",undefined,guardianAToken);
+    assert.equal(activeGuardianReport.status,200,"An active linked guardian must read the student's report.");
+    const activeGuardianReportBody = await activeGuardianReport.json();
+    assert.equal(activeGuardianReportBody.available,true);
+    assert.equal(activeGuardianReportBody.reports[0].report.statistics.overall.totalActivities,3);
+    const crossGuardianReport = await guardianApi("/api/guardians/students/"+guardianStudentA+"/report","GET",undefined,guardianBToken);
+    assert.equal(crossGuardianReport.status,404,"A different guardian must not read an unlinked student's report.");
+    db.prepare("UPDATE guardian_student_links SET status='revoked',updated_at=? WHERE guardian_account_id=? AND student_id=?")
+        .run(new Date().toISOString(),guardianAId,guardianStudentA);
+    const revokedGuardianReport = await guardianApi("/api/guardians/students/"+guardianStudentA+"/report","GET",undefined,guardianAToken);
+    assert.equal(revokedGuardianReport.status,404,"A revoked guardian-student link must block report access.");
 
     const guardianALogout = await guardianApi("/api/guardians/logout", "POST", {}, guardianAToken);
     assert.equal(guardianALogout.status, 200);
