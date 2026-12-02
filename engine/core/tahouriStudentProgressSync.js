@@ -57,7 +57,7 @@
   if(!who.deviceKeyId||who.deviceKeyId!==d.deviceId)throw new Error("این مجوز با کلید دستگاه فعلی صادر نشده است؛ برای همگام‌سازی باید مجوز جدید فعال شود.");
   await request("/students/device/register",{method:"POST",body:JSON.stringify({...who,deviceId:d.deviceId,publicKey:d.publicKey})});
   const challenge=await request("/students/sync/challenge",{method:"POST",body:JSON.stringify({deviceId:d.deviceId,licenseId:who.licenseId})});
-  const data=await snapshot(),timestamp=Date.now();
+  const data=JSON.parse(JSON.stringify(await snapshot())),timestamp=Date.now();
   const message=challenge.nonce+"."+String(timestamp)+"."+canonical(data);
   const signature=await crypto.subtle.sign({name:"ECDSA",hash:"SHA-256"},d.keyPair.privateKey,new TextEncoder().encode(message));
   return request("/students/progress/sync",{method:"POST",body:JSON.stringify({
