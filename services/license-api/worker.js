@@ -486,16 +486,17 @@ async function studentProgressUpload(request, env, headers) {
 
   const payloadHash = await sha256(payloadJson);
   const createdAt = nowIso();
-  await env.DB.prepare(
+  const inserted = await env.DB.prepare(
     "INSERT OR IGNORE INTO student_progress_snapshots (snapshot_id, student_id, license_id, device_key_id, schema_version, snapshot_date, payload_json, payload_hash, created_at) VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?)"
   ).bind(snapshotId, claims.studentId, claims.licenseId, claims.deviceKeyId, snapshotDate, payloadJson, payloadHash, createdAt).run();
   const stored = await env.DB.prepare(
-    "SELECT payload_hash AS payloadHash FROM student_progress_snapshots WHERE snapshot_id = ? AND student_id = ?"
+    "SELECT payload_hash AS payloadHash, created_at AS syncedAt FROM student_progress_snapshots WHERE snapshot_id = ? AND student_id = ?"
   ).bind(snapshotId, claims.studentId).first();
   if (!stored || stored.payloadHash !== payloadHash) {
     return error("شناسه گزارش قبلاً با محتوای دیگری ثبت شده است.", 409, headers);
   }
-  return json({ ok: true, accepted: true, duplicate: stored.payloadHash === payloadHash, snapshotId, syncedAt: createdAt }, 200, headers);
+  return json({ ok: true, accepted: true, duplicate: Number(inserted?.meta?.changes || 0) === 0,
+    snapshotId, syncedAt: stored.syncedAt }, 200, headers);
 }
 async function guardianStudentProgress(request, env, url, headers) {
   const guardian = await guardianIdentity(request, env);
