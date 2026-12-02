@@ -4,8 +4,8 @@
   "use strict";
   function apiBase() {
     const cfg = window.TahouriServiceConfig || {};
-    if (!cfg.enabled || !cfg.apiBaseUrl || cfg.progressSyncEnabled !== true) return "";
-    return String(cfg.apiBaseUrl).replace(/\/$/, "");
+    if (!cfg.enabled || !cfg.progressSyncApiBaseUrl || cfg.progressSyncEnabled !== true) return "";
+    return String(cfg.progressSyncApiBaseUrl).replace(/\/$/, "");
   }
   function clone(value) { return JSON.parse(JSON.stringify(value)); }
   function toBase64(bytes) {
