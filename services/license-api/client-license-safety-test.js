@@ -24,19 +24,21 @@ const licenseClient = read("engine/core/tahouriLicenseClient.js");
 const profileScreen = read("engine/ui/profileScreen.js");
 
 assert(
-    serviceConfig.includes('mode: "production"') &&
-    serviceConfig.includes('https://tahouri-license-api.asadtahouri1986.workers.dev/api') &&
-    serviceConfig.includes("-----BEGIN PUBLIC KEY-----") &&
+    serviceConfig.includes('mode: PREVIEW_API_BASE_URL ? "preview" : "production"') &&
+    serviceConfig.includes('apiBaseUrl: PREVIEW_API_BASE_URL || "https://tahouri-license-api.asadtahouri1986.workers.dev/api"') &&
+    serviceConfig.includes('publicKeyPem: PREVIEW_PUBLIC_KEY || "-----BEGIN PUBLIC KEY-----') &&
+    serviceConfig.includes("guardianApiBaseUrl: PREVIEW_GUARDIAN_API_BASE_URL") &&
     !serviceConfig.includes("BEGIN PRIVATE KEY"),
-    "The deployed client must pin a public verification key and must never embed a private key."
+    "The deployed client must default to pinned production trust while accepting explicit Preview runtime configuration only."
 );
 
 assert(
-    indexHtml.includes("tahouriServiceConfig.js?v=1.3") &&
+    indexHtml.includes("tahouriServiceConfig.js?v=1.4") &&
     indexHtml.includes("tahouriEntitlementVerifier.js?v=1.5") &&
     indexHtml.includes("tahouriLicenseClient.js?v=1.2") &&
+    indexHtml.includes("tahouriStudentProgressSync.js?v=1.0") &&
     indexHtml.includes("profileScreen.js?v=5.1") &&
-    indexHtml.includes("licenseManager.js?v=2.2") &&
+    indexHtml.includes("licenseManager.js?v=2.3") &&
     indexHtml.includes("activationGate.js?v=8.5") &&
     indexHtml.includes("profilePolish.css?v=2.6"),
     "Pages must bust cached versions of the production service config, verifier, and license client."
