@@ -1650,7 +1650,7 @@
             const normalizedStudentId = String(studentId || getActiveStudentId() || "").trim();
             let deviceBinding = null;
             if (window.TahouriStudentProgressSync && typeof window.TahouriStudentProgressSync.prepareActivation === "function") {
-                try { deviceBinding = await window.TahouriStudentProgressSync.prepareActivation(); }
+                try { deviceBinding = await window.TahouriStudentProgressSync.prepareActivation(normalizedStudentId); }
                 catch (deviceError) { console.warn("License Manager: Device key preparation unavailable; progress sync will require a later reactivation.", deviceError); }
             }
             const response = await window.TahouriLicenseClient.activate({
