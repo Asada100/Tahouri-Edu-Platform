@@ -28,6 +28,8 @@ const invitationMigration = readFileSync(new URL("./migrations/0008_guardian_stu
 db.exec(invitationMigration);
 const pendingContactMigration = readFileSync(new URL("./migrations/0009_guardian_pending_contact_unique.sql", import.meta.url), "utf8");
 db.exec(pendingContactMigration);
+const progressMigration = readFileSync(new URL("./migrations/0010_student_progress_sync.sql", import.meta.url), "utf8");
+db.exec(progressMigration);
 
 const tables = db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(row => row.name);
 for (const name of ["guardian_accounts", "guardian_contacts", "guardian_student_links", "otp_challenges", "guardian_sessions", "guardian_student_invitations"]) {
@@ -37,6 +39,10 @@ assert.equal(db.prepare("SELECT version FROM schema_migrations WHERE version=6")
 assert.equal(db.prepare("SELECT version FROM schema_migrations WHERE version=7").get()?.version, 7);
 assert.equal(db.prepare("SELECT version FROM schema_migrations WHERE version=8").get()?.version, 8);
 assert.equal(db.prepare("SELECT version FROM schema_migrations WHERE version=9").get()?.version, 9);
+assert.equal(db.prepare("SELECT version FROM schema_migrations WHERE version=10").get()?.version, 10);
+assert.ok(db.prepare("PRAGMA table_info(licenses)").all().some(row => row.name === "device_key_id"));
+assert.ok(db.prepare("PRAGMA table_info(licenses)").all().some(row => row.name === "device_public_key_jwk"));
+assert.ok(tables.includes("student_progress_snapshots") || db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='student_progress_snapshots'").get());
 assert.equal(db.prepare("SELECT full_name FROM student_accounts WHERE student_id='student-existing'").get()?.full_name, "Student Existing");
 assert.equal(db.prepare("SELECT student_id FROM licenses WHERE license_id='license-existing'").get()?.student_id, "student-existing");
 
