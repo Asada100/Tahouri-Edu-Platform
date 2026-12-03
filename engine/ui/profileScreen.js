@@ -322,7 +322,8 @@ const ProfileScreen = {
             return "⚠ " + (result.reason || "مجوز سال تحصیلی جاری فعال نیست.");
         }
         if (result.status === "inactive") {
-            return "⚠ مجوز یادگیری این پروفایل فعال نیست.";
+            return "⚠ مجوز یادگیری این پروفایل فعال نیست." +
+                (result.reason ? " " + result.reason : "");
         }
         if (result.status === "invalid") {
             return "⚠ وضعیت مجوز نیاز به بررسی دارد. " + (result.reason || "");
@@ -360,6 +361,11 @@ const ProfileScreen = {
         }
 
         try {
+            // Rehydrate and verify the signed entitlement for the selected
+            // profile before rendering its status.
+            if (typeof manager.initializeRemoteEntitlement === "function") {
+                await manager.initializeRemoteEntitlement();
+            }
             const result = await manager.getProfileEntitlementStatus(profile.studentId, profile.grade);
             const activeProfile = ProfileManager.get();
             if (sequence !== this.licenseStatusSequence ||

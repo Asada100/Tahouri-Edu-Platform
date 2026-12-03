@@ -1640,6 +1640,14 @@
         );
     }
 
+    // Preview and Production both use signed remote entitlements.
+    // Only local development/test mode may consult legacy local licenses.
+    function isRemoteEntitlementMode() {
+        const mode = window.TahouriServiceConfig &&
+            safeText(window.TahouriServiceConfig.mode).trim();
+        return mode === "production" || mode === "preview";
+    }
+
     // =====================================
     // Remote Activation Bridge
     // =====================================
@@ -1826,7 +1834,7 @@
 
         const currentAcademicYear = String(getAcademicYear() || "");
 
-        if (!isRemoteProductionMode()) {
+        if (!isRemoteEntitlementMode()) {
             const license = getProfileLicense(normalizedStudentId, expectedGradeId);
             if (!license) {
                 return { active: false, status: "inactive", reason: "برای این پروفایل هنوز مجوزی ثبت نشده است." };

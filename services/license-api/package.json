@@ -27,6 +27,7 @@
     "production-public-key-pin-test": "node production-public-key-pin-test.mjs",
     "guardian-schema-test": "node guardian-schema-test.mjs",
     "guardian-client-test": "node guardian-client-test.mjs",
-    "guardian-screen-browser-test": "node guardian-screen-browser-test.mjs"
+    "guardian-screen-browser-test": "node guardian-screen-browser-test.mjs",
+    "client-preview-entitlement-status-test": "node client-preview-entitlement-status-test.js"
   }
 }
