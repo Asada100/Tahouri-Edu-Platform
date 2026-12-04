@@ -529,7 +529,7 @@ async function createGuardianLinkRequest(request, env, headers) {
       const prior = await env.DB.prepare("SELECT request_id AS requestId FROM guardian_link_requests WHERE guardian_account_id=? AND student_id=? AND status='pending' AND expires_at>?")
         .bind(guardian.guardianAccountId, studentId, now).first();
       if (!prior) {
-        const requestId = "glr_" + crypto.randomUUID();
+        const requestId = "glr-" + crypto.randomUUID();
         const expiresAt = new Date(Date.now() + GUARDIAN_LINK_REQUEST_TTL_MS).toISOString();
         try {
           await env.DB.batch([
