@@ -1290,40 +1290,31 @@ async function main() {
         db.prepare("INSERT INTO student_accounts (student_id, full_name, grade_id, status, created_at, updated_at) VALUES (?, ?, 'grade6', 'active', ?, ?)")
             .run(studentId, fullName, guardianNow, guardianNow);
     }
-    async function seedInvitation(studentId) {
-        const token = crypto.randomBytes(32).toString("hex");
-        db.prepare("INSERT INTO guardian_student_invitations (invitation_id, student_id, token_hash, created_by, created_at, expires_at) VALUES (?, ?, ?, 'admin-test', ?, ?)")
-            .run("synthetic-invitation-" + studentId, studentId, await sha256(token),
-                guardianNow, new Date(Date.now() + 60000).toISOString());
-        return token;
-    }
-    const guardianAInvitation = await seedInvitation(guardianStudentA);
-    const guardianBInvitation = await seedInvitation(guardianStudentB);
-
     const guardianAInitial = await guardianApi("/api/guardians/students", "GET", undefined, guardianAToken);
     const guardianBInitial = await guardianApi("/api/guardians/students", "GET", undefined, guardianBToken);
     assert.deepEqual((await guardianAInitial.json()).students, []);
     assert.deepEqual((await guardianBInitial.json()).students, []);
 
     const guardianAAccept = await guardianApi("/api/guardians/invitations/accept", "POST",
-        { invitationToken: guardianAInvitation }, guardianAToken);
+        { invitationToken: "a".repeat(64) }, guardianAToken);
     const guardianBAccept = await guardianApi("/api/guardians/invitations/accept", "POST",
-        { invitationToken: guardianBInvitation }, guardianBToken);
-    assert.equal(guardianAAccept.status, 200, "Guardian A must accept only its synthetic invitation.");
-    assert.equal(guardianBAccept.status, 200, "Guardian B must accept only its synthetic invitation.");
+        { invitationToken: "b".repeat(64) }, guardianBToken);
+    assert.equal(guardianAAccept.status, 410, "Guardian A cannot link through legacy invitation acceptance.");
+    assert.equal(guardianBAccept.status, 410, "Guardian B cannot link through legacy invitation acceptance.");
 
     const guardianAStudentsResponse = await guardianApi("/api/guardians/students", "GET", undefined, guardianAToken);
     const guardianBStudentsResponse = await guardianApi("/api/guardians/students", "GET", undefined, guardianBToken);
     assert.equal(guardianAStudentsResponse.status, 200);
     assert.equal(guardianBStudentsResponse.status, 200);
-    const guardianAStudents = (await guardianAStudentsResponse.json()).students;
-    const guardianBStudents = (await guardianBStudentsResponse.json()).students;
-    assert.deepEqual(guardianAStudents.map(student => student.studentId), [guardianStudentA],
-        "Guardian A must never receive Guardian B's linked student.");
-    assert.deepEqual(guardianBStudents.map(student => student.studentId), [guardianStudentB],
-        "Guardian B must never receive Guardian A's linked student.");
+    assert.deepEqual((await guardianAStudentsResponse.json()).students, [],
+        "Guardian A must have no linked students without student approval.");
+    assert.deepEqual((await guardianBStudentsResponse.json()).students, [],
+        "Guardian B must have no linked students without student approval.");
 
     const guardianAId = db.prepare("SELECT g.guardian_account_id FROM guardian_accounts g JOIN guardian_contacts c ON c.guardian_account_id=g.guardian_account_id WHERE c.normalized_value='+989120007891'").get().guardian_account_id;
+    // Seed an active link only for the isolated report-authorization test.
+    db.prepare("INSERT INTO guardian_student_links (guardian_account_id, student_id, relationship, status, created_at, updated_at) VALUES (?, ?, 'guardian', 'active', ?, ?)")
+        .run(guardianAId, guardianStudentA, guardianNow, guardianNow);
     const reportLicenseId = "lic_guardian_report_synthetic";
     const reportNow = new Date().toISOString();
     db.prepare("INSERT INTO licenses (license_id,product_id,student_id,grade_id,academic_year,valid_from,valid_until,installation_binding,status,entitlement_json,created_at) VALUES (?,'tahouri-edu',?,'grade6',?,?,?,?,'active','{}',?)")
