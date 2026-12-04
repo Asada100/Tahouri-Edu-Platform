@@ -137,5 +137,8 @@ jobs:
         run: npm run guardian-client-test
       - name: Guardian portal browser flow and DOM safety test
         run: npm run guardian-screen-browser-test
+      - name: Student in-app guardian approval browser test
+        run: npm run guardian-link-approval-browser-test
+
       - name: Backup and recovery verification
         run: npm run backup-recovery-test

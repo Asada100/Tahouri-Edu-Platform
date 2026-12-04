@@ -531,12 +531,18 @@ async function createGuardianLinkRequest(request, env, headers) {
       if (!prior) {
         const requestId = "glr_" + crypto.randomUUID();
         const expiresAt = new Date(Date.now() + GUARDIAN_LINK_REQUEST_TTL_MS).toISOString();
-        await env.DB.batch([
-          env.DB.prepare("INSERT INTO guardian_link_requests(request_id,guardian_account_id,student_id,status,created_at,expires_at) VALUES(?,?,?,'pending',?,?)")
-            .bind(requestId, guardian.guardianAccountId, studentId, now, expiresAt),
-          env.DB.prepare("INSERT INTO audit_log(event_type,actor,created_at,metadata_json) VALUES('guardian.link_request.created','guardian',?,?)")
-            .bind(now, JSON.stringify({ requestId, studentId }))
-        ]);
+        try {
+          await env.DB.batch([
+            env.DB.prepare("INSERT INTO guardian_link_requests(request_id,guardian_account_id,student_id,status,created_at,expires_at) VALUES(?,?,?,'pending',?,?)")
+              .bind(requestId, guardian.guardianAccountId, studentId, now, expiresAt),
+            env.DB.prepare("INSERT INTO audit_log(event_type,actor,created_at,metadata_json) VALUES('guardian.link_request.created','guardian',?,?)")
+              .bind(now, JSON.stringify({ requestId, studentId }))
+          ]);
+        } catch (cause) {
+          const concurrent = await env.DB.prepare("SELECT 1 AS pending FROM guardian_link_requests WHERE guardian_account_id=? AND student_id=? AND status='pending' AND expires_at>?")
+            .bind(guardian.guardianAccountId, studentId, now).first();
+          if (!concurrent) throw cause;
+        }
       }
     }
   }

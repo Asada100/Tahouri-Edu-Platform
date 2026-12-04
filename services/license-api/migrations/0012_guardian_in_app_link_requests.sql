@@ -12,7 +12,7 @@ CREATE TABLE guardian_link_requests (
   resolved_device_key_id TEXT,
   FOREIGN KEY (guardian_account_id) REFERENCES guardian_accounts(guardian_account_id) ON DELETE RESTRICT,
   FOREIGN KEY (student_id) REFERENCES student_accounts(student_id) ON DELETE RESTRICT,
-  CHECK ((status = 'pending' AND resolved_at IS NULL) OR status <> 'pending')
+  CHECK ((status = 'pending' AND resolved_at IS NULL) OR (status <> 'pending' AND resolved_at IS NOT NULL))
 );
 CREATE UNIQUE INDEX idx_guardian_link_requests_one_pending
   ON guardian_link_requests(guardian_account_id,student_id) WHERE status='pending';

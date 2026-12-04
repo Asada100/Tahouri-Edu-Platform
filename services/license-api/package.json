@@ -28,6 +28,7 @@
     "guardian-schema-test": "node guardian-schema-test.mjs",
     "guardian-client-test": "node guardian-client-test.mjs",
     "guardian-screen-browser-test": "node guardian-screen-browser-test.mjs",
-    "client-preview-entitlement-status-test": "node client-preview-entitlement-status-test.js"
+    "client-preview-entitlement-status-test": "node client-preview-entitlement-status-test.js",
+    "guardian-link-approval-browser-test": "node guardian-link-approval-browser-test.mjs"
   }
 }

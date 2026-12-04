@@ -9,6 +9,7 @@ const responses = [
   { ok: true, status: 200, body: { ok: true, authenticated: true, sessionToken: token } },
   { ok: true, status: 200, body: { ok: true, authenticated: true, guardian: { fullName: "والد آزمایشی" } } },
   { ok: true, status: 200, body: { ok: true, students: [{ studentId: "stu_1", fullName: "دانش‌آموز آزمایشی", gradeId: "grade6" }] } },
+  { ok: true, status: 202, body: { ok: true, requestReceived: true } },
   { ok: true, status: 200, body: { ok: true, accepted: true } },
   { ok: true, status: 200, body: { ok: true } }
 ];
@@ -65,11 +66,15 @@ assert.equal(calls[2].options.headers.Authorization, "Bearer " + token);
 
 const students = await client.getStudents();
 assert.equal(students[0].studentId, "stu_1");
+const link = await client.requestLink("student_02");
+assert.equal(link.requestReceived, true);
+assert.equal(calls[4].url.endsWith("/guardians/link-requests"), true);
+assert.deepEqual(JSON.parse(calls[4].options.body), { studentId: "student_02" });
 await client.acceptInvitation("b".repeat(64));
-assert.equal(JSON.parse(calls[4].options.body).invitationToken, "b".repeat(64));
+assert.equal(JSON.parse(calls[5].options.body).invitationToken, "b".repeat(64));
 await client.logout();
 assert.equal(client.isAuthenticatedInMemory(), false);
-assert.equal(calls[5].options.headers.Authorization, "Bearer " + token);
+assert.equal(calls[6].options.headers.Authorization, "Bearer " + token);
 
 for (const call of calls) {
   assert.equal(call.options.credentials, "omit", "Guardian API must not rely on cross-site cookies");
