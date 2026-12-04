@@ -1390,7 +1390,7 @@ export default {
       if (url.pathname === "/api/guardians/link-requests" && request.method === "POST")
         return await createGuardianLinkRequest(request, env, headers);
       if (url.pathname === "/api/guardians/invitations/accept" && request.method === "POST")
-        return await acceptGuardianInvitation(request, env, headers);
+        return error("اتصال از طریق دعوت‌نامه غیرفعال است؛ تأیید باید در برنامه دانش‌آموز انجام شود.", 410, headers);
       if (url.pathname === "/api/guardians/session" && request.method === "GET")
         return await guardianSession(request, env, headers);
       if (url.pathname === "/api/guardians/logout" && request.method === "POST")
