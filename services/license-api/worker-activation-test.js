@@ -64,7 +64,7 @@ async function request(worker, env, pathName, method, body, origin = "https://as
 
 async function main() {
     const migrations = db.prepare("SELECT MAX(version) AS version FROM schema_migrations").get();
-    assert.equal(Number(migrations.version), 11, "D1 migrations must create the version-11 one-time sync challenge schema.");
+    assert.equal(Number(migrations.version), 12, "D1 migrations must create the version-12 in-app guardian link request schema.");
 
     const pair = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
     const privatePem = pair.privateKey.export({ type: "pkcs8", format: "pem" });
