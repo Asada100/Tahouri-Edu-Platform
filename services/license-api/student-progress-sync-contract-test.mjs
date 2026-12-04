@@ -50,3 +50,5 @@ assert.doesNotMatch(guardianScreen, /guardianInvitation/,
   "Manual invitation token entry must not appear in the normal guardian UI.");
 assert.match(approvalClient, /resolveGuardianLinkRequest/);
 assert.match(approvalClient, /تأیید اتصال/);
+
+assert.match(worker, /env\.STUDENT_PREVIEW_ORIGIN/, "Student Preview host must be an explicit allowed CORS origin.");
