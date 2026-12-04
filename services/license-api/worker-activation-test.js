@@ -87,13 +87,14 @@ async function main() {
     const guardianAdminPage = await worker.fetch(new Request("https://api.example.test/admin"), env);
     assert.equal(guardianAdminPage.status, 200, "Admin route must serve the updated management panel.");
     const guardianAdminHtml = await guardianAdminPage.text();
-    assert(guardianAdminHtml.includes('id="guardianInvitations"'), "Served admin page must contain the guardian invitations section.");
-    assert(guardianAdminHtml.includes('data-action="createGuardianInvitation"'), "Served admin page must expose invitation issuance.");
+    assert(guardianAdminHtml.includes('id="guardianInvitations"'), "Served admin page may retain the legacy invitation audit list.");
+    assert(!guardianAdminHtml.includes('data-action="createGuardianInvitation"'), "Served admin page must not expose legacy invitation issuance.");
+    assert(guardianAdminHtml.includes('صدور دعوت‌نامه غیرفعال'), "Served admin page must explain that legacy invitation issuance is disabled.");
     assert(guardianAdminHtml.includes('data-action="loadGuardianInvitations"'), "Served admin page must expose invitation refresh.");
     const guardianAdminScriptResponse = await worker.fetch(new Request("https://api.example.test/admin.js"), env);
     assert.equal(guardianAdminScriptResponse.status, 200, "Admin route must serve the updated JavaScript.");
     const guardianAdminScript = await guardianAdminScriptResponse.text();
-    assert(guardianAdminScript.includes("async function createGuardianInvitation()"), "Admin JavaScript must implement invitation issuance.");
+    assert(!guardianAdminScript.includes("async function createGuardianInvitation()"), "Admin JavaScript must not implement legacy invitation issuance.");
     assert(guardianAdminScript.includes("async function loadGuardianInvitations()"), "Admin JavaScript must implement invitation listing.");
     assert(guardianAdminScript.includes("async function revokeGuardianInvitation(button)"), "Admin JavaScript must implement invitation revocation.");
 
