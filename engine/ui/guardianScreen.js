@@ -14,9 +14,9 @@
             app.innerHTML = `
 <section class="screen guardian-screen" dir="rtl">
   <h1>👨‍👩‍👧‍👦 پنل والدین</h1>
-  <p>برای مشاهده دانش‌آموزان متصل، ابتدا شماره همراه خود را تأیید کنید.</p>
   <div id="guardianStatus" role="status" aria-live="polite"></div>
   <section id="guardianLogin">
+    <p>برای مشاهده دانش‌آموزان متصل، ابتدا شماره همراه خود را تأیید کنید.</p>
     <label for="guardianName">نام و نام خانوادگی</label>
     <input id="guardianName" type="text" maxlength="120" autocomplete="name">
     <label for="guardianMobile">شماره همراه</label>
