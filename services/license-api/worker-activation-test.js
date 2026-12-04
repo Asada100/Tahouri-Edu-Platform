@@ -493,8 +493,8 @@ async function main() {
         method: "POST", headers: { origin: env.ADMIN_ORIGIN, "content-type": "application/json" },
         body: JSON.stringify({ studentId: linkedStudentId })
     }), env);
-    assert.equal(adminInvitationWithoutSession.status, 410,
-        "Legacy invitation issuance must remain disabled regardless of admin session state.");
+    assert.equal(adminInvitationWithoutSession.status, 401,
+        "The admin issuance route must still require an authenticated administrator before rejecting legacy issuance.");
 
     const unauthenticatedAccept = await request(worker, env, "/api/guardians/invitations/accept", "POST", {
         invitationToken: activeLegacyToken
