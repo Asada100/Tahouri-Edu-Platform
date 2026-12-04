@@ -1,6 +1,6 @@
 # اتصال والد و دانش‌آموز از داخل اپ طهوری بدون ورود دستی توکن
 
-وضعیت: مشخصات اجرایی لازم برای جایگزینی دعوت‌نامه دستی  
+وضعیت: پیاده‌سازی اولیه در شاخه Preview انجام شده؛ آزمون زنده end-to-end هنوز لازم است  
 مبنای فنی: Guardian API و Student Progress Sync موجود  
 محیط هدف پیاده‌سازی و آزمون: Preview مستقل؛ Production بدون تغییر
 
@@ -26,23 +26,26 @@
 
 ## مدل داده پیشنهادی
 
-جدول جدید `guardian_link_requests`:
+جدول پیاده‌سازی‌شده `guardian_link_requests`:
 - `request_id` شناسه تصادفی
 - `guardian_account_id` والد درخواست‌کننده
 - `student_id` پروفایل هدف
-- `status` یکی از pending / approved / rejected / expired / cancelled
+- `status` یکی از pending / approved / rejected / expired
 - `created_at`, `expires_at`, `resolved_at`
 - `resolved_device_key_id` کلید دستگاهی که تصمیم را امضا کرده است
-- قید یکتایی/ایندکس برای جلوگیری از درخواست‌های pending تکراری برای همان زوج والد-دانش‌آموز
+- ایندکس یکتا برای جلوگیری از درخواست‌های pending تکراری برای همان زوج والد-دانش‌آموز
 - کلید خارجی به guardian_accounts و student_accounts
+
+جدول `guardian_link_proof_challenges` نیز nonce هش‌شده، مجوز، دانش‌آموز، شناسه دستگاه، انقضا و زمان مصرف را نگه می‌دارد.
 
 هیچ raw token یا secret قابل‌کپی برای اتصال ذخیره یا به UI بازگردانده نمی‌شود. شناسه درخواست به‌تنهایی bearer credential نیست.
 
 ## API contract پیشنهادی
 
-- `POST /api/guardians/link-requests`: والد احرازشده درخواست اتصال می‌سازد؛ body شامل studentId است؛ پاسخ فقط requestId/status/expiry را می‌دهد، نه توکن اتصال.
-- `GET /api/students/guardian-link-requests`: فقط با اثبات امضاشده دستگاه و مجوز فعال، درخواست‌های pending همان studentId را برمی‌گرداند.
-- `POST /api/students/guardian-link-requests/resolve`: فقط با proof امضاشده دستگاه، requestId و تصمیم approve/reject را می‌پذیرد.
+- `POST /api/guardians/link-requests`: والد احرازشده درخواست اتصال می‌سازد؛ پاسخ عمومی و یکسان است و requestId یا اطلاعات وجود/عدم وجود دانش‌آموز را افشا نمی‌کند.
+- `POST /api/students/guardian-link-requests/challenge`: برای مجوز و دستگاه فعال، چالش یک‌بارمصرف صادر می‌کند.
+- `POST /api/students/guardian-link-requests/pending`: فقط با امضای ECDSA روی purpose=pending، درخواست‌های همان دانش‌آموز را برمی‌گرداند.
+- `POST /api/students/guardian-link-requests/resolve`: فقط با چالش تازه و امضای ECDSA متصل به requestId و تصمیم approve/reject، درخواست را تعیین تکلیف می‌کند.
 - هر endpoint در Worker سمت سرور مجوز، studentId، deviceKeyId، installationBinding، امضا، زمان، challenge یک‌بارمصرف، وضعیت درخواست و مالکیت رابطه را بررسی می‌کند.
 - endpoint گزارش فعلی همچنان فقط با نشست والد معتبر و guardian_student_links فعال پاسخ می‌دهد.
 
@@ -67,7 +70,7 @@
 
 ## معیارهای آزمون اجباری Preview
 
-1. والد احرازشده درخواست می‌سازد؛ هیچ token/invitation secret در پاسخ وجود ندارد.
+1. والد احرازشده درخواست می‌سازد؛ هیچ token/invitation secret یا شناسه قابل‌استفاده برای کشف حساب در پاسخ وجود ندارد.
 2. کاربر ناشناس یا نشست والد منقضی‌شده نمی‌تواند درخواست بسازد.
 3. دانش‌آموزی با device proof نامعتبر نمی‌تواند درخواست‌ها را بخواند یا resolve کند.
 4. دستگاه/مجوز دانش‌آموز A نمی‌تواند درخواست دانش‌آموز B را بخواند یا تأیید کند.
@@ -80,13 +83,19 @@
 11. آزمون مرورگر روی موبایل و دسکتاپ در همان اپ انجام می‌شود؛ نیازی به بازکردن Guardian Portal مستقل نیست.
 12. همه تست‌ها با داده ساختگی در Preview انجام می‌شوند؛ هیچ migration یا deploy روی Production انجام نمی‌شود.
 
-## ترتیب پیاده‌سازی
+## وضعیت پیاده‌سازی
 
-1. افزودن migration و قرارداد endpointها به Worker و تست‌های واحد/یکپارچه.
-2. افزودن signing helper در Student Progress Sync برای خواندن و resolve درخواست‌ها با challenge امضاشده.
-3. تغییر GuardianScreen به فرم درخواست اتصال بدون توکن دستی و نمایش وضعیت درخواست.
-4. افزودن کارت تأیید درخواست به محیط دانش‌آموز.
-5. آزمون امنیتی، مرورگر و end-to-end در Preview.
-6. فقط پس از تأیید صریح، برنامه‌ریزی انتشار Production.
+- Migration شماره ۱۲ در D1 مخصوص Preview اجرا و وجود هر دو جدول و سه ایندکس آن تأیید شده است.
+- Worker مخصوص Preview نسخه ۱۹ را با ۱۰۰٪ ترافیک دریافت کرده است؛ binding مبدأ Student Preview به‌صورت صریح اضافه شده است.
+- صفحه والد در اپ اصلی از کد دعوت دستی استفاده نمی‌کند و درخواست اتصال می‌سازد.
+- صفحه اصلی دانش‌آموز درخواست‌ها را با چالش امضاشده بررسی می‌کند؛ بررسی خودکار هر ۳۰ ثانیه تا وقتی صفحه اصلی باز است انجام می‌شود.
+- آزمون CI شامل schema، قرارداد امنیتی، API client و دو آزمون مرورگر موفق شده است.
+- هنوز آزمون واقعی دو حساب/دو دستگاه از طریق Preview و بررسی گزارش پس از approve انجام نشده است.
 
-این سند به‌تنهایی مجوز اجرای migration یا deployment نیست.
+## مراحل باقی‌مانده
+
+1. اجرای سناریوی واقعی والد → درخواست → تأیید دانش‌آموز → مشاهده گزارش در Preview با حساب‌های آزمایشی.
+2. آزمون reject، انقضا، replay، جداسازی دو دانش‌آموز و لغو پیوند.
+3. پس از قبولی کامل Preview، بررسی جداگانه انتشار Production؛ بدون تغییر Production تا تأیید مستقل.
+
+این سند به‌تنهایی مجوز اجرای migration یا deployment در Production نیست.

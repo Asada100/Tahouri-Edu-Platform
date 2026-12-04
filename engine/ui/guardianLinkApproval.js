@@ -1,7 +1,9 @@
 // In-app student approval surface for guardian link requests.
 (function(){
  "use strict";
+ let refreshTimer=null;
  async function renderHome(){
+  if(refreshTimer){clearTimeout(refreshTimer);refreshTimer=null;}
   const panel=document.getElementById("guardianLinkApproval");
   if(!panel||!window.TahouriServiceConfig?.enabled||!window.TahouriStudentProgressSync)return;
   const profile=window.ProfileManager?.get?.();
@@ -38,6 +40,9 @@
   }catch(error){
    panel.hidden=true;
    console.debug("Guardian link requests unavailable:",error.message);
+  }finally{
+   if(document.getElementById("guardianLinkApproval"))
+    refreshTimer=setTimeout(renderHome,30000);
   }
  }
  window.TahouriGuardianLinkApproval=Object.freeze({renderHome});
