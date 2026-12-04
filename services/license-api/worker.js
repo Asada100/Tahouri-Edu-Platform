@@ -496,6 +496,151 @@ async function studentProgressSync(request,env,headers) {
   .bind("student-device:"+deviceId,licenseId,now,JSON.stringify({snapshotId,payloadHash})).run();
  return json({ok:true,studentId:device.studentId,syncedAt:now,snapshotId,payloadHash},200,headers);
 }
+
+const GUARDIAN_LINK_REQUEST_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const GUARDIAN_LINK_PROOF_TTL_MS = 2 * 60 * 1000;
+
+async function createGuardianLinkRequest(request, env, headers) {
+  const origin = request.headers.get("Origin");
+  if (!origin || !allowedOrigin(request, env)) return error("مبدأ درخواست مجاز نیست.", 403, headers);
+  if (String(request.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase() !== "application/json")
+    return error("نوع محتوای درخواست باید application/json باشد.", 415, headers);
+  const guardian = await guardianIdentity(request, env);
+  if (!guardian) return json({ ok: false, authenticated: false }, 401, headers);
+  const body = await bodyJson(request);
+  const studentId = validIdentifier(body.studentId, "studentId");
+  const now = nowIso();
+  const since = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+  const rate = await env.DB.prepare("SELECT COUNT(*) AS count FROM guardian_link_requests WHERE guardian_account_id = ? AND created_at >= ?")
+    .bind(guardian.guardianAccountId, since).first();
+  if (Number(rate?.count || 0) >= 10)
+    return error("تعداد درخواست‌های اتصال بیش از حد مجاز است. کمی بعد دوباره تلاش کنید.", 429, headers);
+
+  // Deliberately return the same response for unknown, inactive, already-linked,
+  // and accepted requests so this endpoint cannot be used to enumerate students.
+  const student = await env.DB.prepare("SELECT student_id AS studentId FROM student_accounts WHERE student_id = ? AND status = 'active'")
+    .bind(studentId).first();
+  if (student) {
+    await env.DB.prepare("UPDATE guardian_link_requests SET status='expired', resolved_at=? WHERE guardian_account_id=? AND student_id=? AND status='pending' AND expires_at<=?")
+      .bind(now, guardian.guardianAccountId, studentId, now).run();
+    const existingLink = await env.DB.prepare("SELECT 1 AS linked FROM guardian_student_links WHERE guardian_account_id=? AND student_id=? AND status='active'")
+      .bind(guardian.guardianAccountId, studentId).first();
+    if (!existingLink) {
+      const prior = await env.DB.prepare("SELECT request_id AS requestId FROM guardian_link_requests WHERE guardian_account_id=? AND student_id=? AND status='pending' AND expires_at>?")
+        .bind(guardian.guardianAccountId, studentId, now).first();
+      if (!prior) {
+        const requestId = "glr_" + crypto.randomUUID();
+        const expiresAt = new Date(Date.now() + GUARDIAN_LINK_REQUEST_TTL_MS).toISOString();
+        await env.DB.batch([
+          env.DB.prepare("INSERT INTO guardian_link_requests(request_id,guardian_account_id,student_id,status,created_at,expires_at) VALUES(?,?,?,'pending',?,?)")
+            .bind(requestId, guardian.guardianAccountId, studentId, now, expiresAt),
+          env.DB.prepare("INSERT INTO audit_log(event_type,actor,created_at,metadata_json) VALUES('guardian.link_request.created','guardian',?,?)")
+            .bind(now, JSON.stringify({ requestId, studentId }))
+        ]);
+      }
+    }
+  }
+  return json({ ok: true, requestReceived: true,
+    message: "اگر شناسه متعلق به یک پروفایل فعال باشد، درخواست برای تأیید در همان برنامه دانش‌آموز ثبت می‌شود." }, 202, headers);
+}
+
+async function createGuardianLinkProofChallenge(request, env, headers) {
+  if (!request.headers.get("Origin") || !allowedOrigin(request, env)) return error("مبدأ درخواست مجاز نیست.", 403, headers);
+  if (String(request.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase() !== "application/json")
+    return error("نوع محتوای درخواست باید application/json باشد.", 415, headers);
+  const body = await bodyJson(request);
+  const licenseId = validIdentifier(body.licenseId, "licenseId");
+  const deviceId = validIdentifier(body.deviceId, "deviceId");
+  const row = await env.DB.prepare("SELECT student_id AS studentId, installation_binding AS installationBinding, device_key_id AS deviceKeyId FROM licenses WHERE license_id=? AND status='active'")
+    .bind(licenseId).first();
+  if (!row || row.deviceKeyId !== deviceId ||
+      !await verifyStudentLicense(env, licenseId, row.studentId, row.installationBinding))
+    return error("مجوز یا دستگاه دانش‌آموز معتبر نیست.", 403, headers);
+  const nonce = randomHex(32), now = nowIso();
+  const expiresAt = new Date(Date.now() + GUARDIAN_LINK_PROOF_TTL_MS).toISOString();
+  await env.DB.prepare("DELETE FROM guardian_link_proof_challenges WHERE expires_at < ?")
+    .bind(new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()).run();
+  await env.DB.prepare("INSERT INTO guardian_link_proof_challenges(nonce_hash,license_id,student_id,device_key_id,expires_at,created_at) VALUES(?,?,?,?,?,?)")
+    .bind(await sha256(nonce), licenseId, row.studentId, deviceId, expiresAt, now).run();
+  return json({ ok: true, nonce, expiresAt }, 200, headers);
+}
+
+async function verifyGuardianLinkDeviceProof(request, env, body, purpose, requestId = "", decision = "") {
+  const licenseId = validIdentifier(body.licenseId, "licenseId");
+  const deviceId = validIdentifier(body.deviceId, "deviceId");
+  const nonce = bounded(body.nonce, 128, "nonce");
+  const timestamp = Number(body.timestamp);
+  if (!/^[a-f0-9]{64}$/.test(nonce) || !Number.isFinite(timestamp) || Math.abs(Date.now() - timestamp) > 120000)
+    throw Object.assign(new Error("درخواست تأیید منقضی یا نامعتبر است."), { status: 400 });
+  const device = await env.DB.prepare("SELECT student_id AS studentId,installation_binding AS installationBinding,device_key_id AS deviceKeyId,device_public_key_jwk AS publicKeyJwk FROM licenses WHERE license_id=? AND status='active'")
+    .bind(licenseId).first();
+  if (!device || device.deviceKeyId !== deviceId ||
+      !await verifyStudentLicense(env, licenseId, device.studentId, device.installationBinding))
+    throw Object.assign(new Error("مجوز یا دستگاه دانش‌آموز معتبر نیست."), { status: 403 });
+  const nonceHash = await sha256(nonce), now = nowIso();
+  const challenge = await env.DB.prepare("SELECT nonce_hash FROM guardian_link_proof_challenges WHERE nonce_hash=? AND license_id=? AND student_id=? AND device_key_id=? AND used_at IS NULL AND expires_at>?")
+    .bind(nonceHash, licenseId, device.studentId, deviceId, now).first();
+  if (!challenge) throw Object.assign(new Error("چالش امنیتی استفاده‌شده یا منقضی است."), { status: 409 });
+  const key = await crypto.subtle.importKey("jwk", JSON.parse(device.publicKeyJwk),
+    { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
+  let signature;
+  try { signature = Uint8Array.from(atob(String(body.signature || "")), c => c.charCodeAt(0)); }
+  catch { throw Object.assign(new Error("امضای دستگاه معتبر نیست."), { status: 401 }); }
+  const signedPayload = { purpose, requestId: String(requestId || ""), decision: String(decision || "") };
+  const message = nonce + "." + String(timestamp) + "." + canonicalJson(signedPayload);
+  if (!await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, key, signature, new TextEncoder().encode(message)))
+    throw Object.assign(new Error("امضای دستگاه معتبر نیست."), { status: 401 });
+  const used = await env.DB.prepare("UPDATE guardian_link_proof_challenges SET used_at=? WHERE nonce_hash=? AND license_id=? AND student_id=? AND device_key_id=? AND used_at IS NULL AND expires_at>? RETURNING nonce_hash")
+    .bind(now, nonceHash, licenseId, device.studentId, deviceId, now).first();
+  if (!used) throw Object.assign(new Error("چالش امنیتی قبلاً استفاده شده است."), { status: 409 });
+  return { studentId: device.studentId, deviceId, licenseId, now };
+}
+
+async function listStudentGuardianLinkRequests(request, env, headers) {
+  if (!request.headers.get("Origin") || !allowedOrigin(request, env)) return error("مبدأ درخواست مجاز نیست.", 403, headers);
+  if (String(request.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase() !== "application/json")
+    return error("نوع محتوای درخواست باید application/json باشد.", 415, headers);
+  const body = await bodyJson(request);
+  const identity = await verifyGuardianLinkDeviceProof(request, env, body, "pending");
+  const rows = await env.DB.prepare("SELECT r.request_id AS requestId,g.full_name AS guardianName,r.created_at AS createdAt,r.expires_at AS expiresAt FROM guardian_link_requests r JOIN guardian_accounts g ON g.guardian_account_id=r.guardian_account_id WHERE r.student_id=? AND r.status='pending' AND r.expires_at>? AND g.status='active' ORDER BY r.created_at LIMIT 30")
+    .bind(identity.studentId, identity.now).all();
+  return json({ ok: true, requests: rows.results || [] }, 200, headers);
+}
+
+async function resolveStudentGuardianLinkRequest(request, env, headers) {
+  if (!request.headers.get("Origin") || !allowedOrigin(request, env)) return error("مبدأ درخواست مجاز نیست.", 403, headers);
+  if (String(request.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase() !== "application/json")
+    return error("نوع محتوای درخواست باید application/json باشد.", 415, headers);
+  const body = await bodyJson(request);
+  const requestId = validIdentifier(body.requestId, "requestId");
+  const decision = String(body.decision || "");
+  if (!["approve", "reject"].includes(decision)) return error("تصمیم دانش‌آموز معتبر نیست.", 400, headers);
+  const identity = await verifyGuardianLinkDeviceProof(request, env, body, "resolve", requestId, decision);
+  const now = identity.now;
+  const newStatus = decision === "approve" ? "approved" : "rejected";
+  const statements = [
+    env.DB.prepare("UPDATE guardian_link_requests SET status=?,resolved_at=?,resolved_device_key_id=? WHERE request_id=? AND student_id=? AND status='pending' AND expires_at>?")
+      .bind(newStatus, now, identity.deviceId, requestId, identity.studentId, now)
+  ];
+  if (decision === "approve") {
+    statements.push(env.DB.prepare("INSERT INTO guardian_student_links(guardian_account_id,student_id,relationship,status,created_at,updated_at) SELECT guardian_account_id,student_id,'guardian','active',?,? FROM guardian_link_requests WHERE request_id=? AND student_id=? AND status='approved' AND resolved_at=? ON CONFLICT(guardian_account_id,student_id) DO UPDATE SET status='active',updated_at=excluded.updated_at")
+      .bind(now, now, requestId, identity.studentId, now));
+  }
+  statements.push(env.DB.prepare("INSERT INTO audit_log(event_type,actor,created_at,metadata_json) SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM guardian_link_requests WHERE request_id=? AND student_id=? AND status=? AND resolved_at=?)")
+    .bind(decision === "approve" ? "guardian.student.linked" : "guardian.link_request.rejected",
+      "student-device:" + identity.deviceId, now,
+      JSON.stringify({ requestId, studentId: identity.studentId }), requestId, identity.studentId, newStatus, now));
+  const results = await env.DB.batch(statements);
+  if (Number(results?.[0]?.meta?.changes || 0) !== 1)
+    return error("درخواست پیدا نشد، منقضی شده یا قبلاً تعیین تکلیف شده است.", 409, headers);
+  if (decision === "approve" && Number(results?.[1]?.meta?.changes || 0) !== 1)
+    return error("ثبت اتصال والد کامل نشد.", 500, headers);
+  const auditResult = results[results.length - 1];
+  if (Number(auditResult?.meta?.changes || 0) !== 1)
+    return error("ثبت گزارش امنیتی درخواست کامل نشد.", 500, headers);
+  return json({ ok: true, requestId, decision, linked: decision === "approve" }, 200, headers);
+}
+
 async function guardianStudentReport(request,env,studentId,headers) {
  const guardian=await guardianIdentity(request,env);if(!guardian)return json({ok:false,authenticated:false},401,headers);
  const link=await env.DB.prepare("SELECT 1 AS allowed FROM guardian_student_links l JOIN student_accounts s ON s.student_id=l.student_id WHERE l.guardian_account_id=? AND l.student_id=? AND l.status='active' AND s.status='active'").bind(guardian.guardianAccountId,studentId).first();
@@ -1222,6 +1367,9 @@ export default {
       if (url.pathname === "/api/students/device/register" && request.method === "POST") return await studentDeviceRegister(request, env, headers);
       if (url.pathname === "/api/students/sync/challenge" && request.method === "POST") return await studentSyncChallenge(request, env, headers);
       if (url.pathname === "/api/students/progress/sync" && request.method === "POST") return await studentProgressSync(request, env, headers);
+      if (url.pathname === "/api/students/guardian-link-requests/challenge" && request.method === "POST") return await createGuardianLinkProofChallenge(request, env, headers);
+      if (url.pathname === "/api/students/guardian-link-requests/pending" && request.method === "POST") return await listStudentGuardianLinkRequests(request, env, headers);
+      if (url.pathname === "/api/students/guardian-link-requests/resolve" && request.method === "POST") return await resolveStudentGuardianLinkRequest(request, env, headers);
       if (url.pathname.startsWith("/api/guardians/students/") && url.pathname.endsWith("/report") && request.method === "GET") {
         const studentId = decodeURIComponent(url.pathname.slice("/api/guardians/students/".length, -"/report".length));
         if (!/^[A-Za-z0-9._:-]{1,128}$/.test(studentId)) return error("شناسه دانش‌آموز معتبر نیست.", 400, headers);
@@ -1233,6 +1381,8 @@ export default {
         return await guardianOtpVerify(request, env, headers);
       if (url.pathname === "/api/guardians/students" && request.method === "GET")
         return await guardianStudentLinks(request, env, headers);
+      if (url.pathname === "/api/guardians/link-requests" && request.method === "POST")
+        return await createGuardianLinkRequest(request, env, headers);
       if (url.pathname === "/api/guardians/invitations/accept" && request.method === "POST")
         return await acceptGuardianInvitation(request, env, headers);
       if (url.pathname === "/api/guardians/session" && request.method === "GET")
