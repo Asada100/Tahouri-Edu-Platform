@@ -440,97 +440,89 @@ async function main() {
     await db.prepare("INSERT INTO admin_sessions (session_hash, expires_at, created_at) VALUES (?, ?, ?)").run(
         await sha256(adminSessionToken), Date.now() + 3600000, linkNow
     );
+    // Legacy invitation issuance and acceptance are disabled: only student-device approval may link.
+    const invitationCountBefore = Number(db.prepare("SELECT COUNT(*) AS n FROM guardian_student_invitations").get().n);
     const invitationResponse = await worker.fetch(new Request("https://api.example.test/api/admin/guardians/invitations", {
         method: "POST",
         headers: { cookie: "tahouri_admin_session=" + adminSessionToken, origin: env.ADMIN_ORIGIN,
             "content-type": "application/json" },
         body: JSON.stringify({ studentId: linkedStudentId })
     }), env);
-    assert.equal(invitationResponse.status, 201, "Authenticated admin must be able to issue a student invitation.");
-    const invitationBody = await invitationResponse.json();
-    assert.equal(invitationBody.invitation.studentId, linkedStudentId);
-    assert.match(invitationBody.invitation.token, /^[a-f0-9]{64}$/);
-    assert.equal(Date.parse(invitationBody.invitation.expiresAt) - Date.now() <= 86400000, true);
-    const storedInvitation = db.prepare("SELECT token_hash, consumed_at FROM guardian_student_invitations WHERE invitation_id = ?")
-        .get(invitationBody.invitation.invitationId);
-    assert.equal(storedInvitation.token_hash, await sha256(invitationBody.invitation.token),
-        "Only a digest of the invitation token may be stored.");
-    assert.notEqual(storedInvitation.token_hash, invitationBody.invitation.token);
+    assert.equal(invitationResponse.status, 410,
+        "Authenticated admin must not issue legacy invitations.");
+    assert.equal(Number(db.prepare("SELECT COUNT(*) AS n FROM guardian_student_invitations").get().n),
+        invitationCountBefore, "Rejected legacy issuance must not create an invitation.");
+
+    async function seedLegacyInvitation(invitationId) {
+        const token = crypto.randomBytes(32).toString("hex");
+        await db.prepare("INSERT INTO guardian_student_invitations (invitation_id, student_id, token_hash, created_by, created_at, expires_at) VALUES (?, ?, ?, 'admin-test', ?, ?)")
+            .run(invitationId, linkedStudentId, await sha256(token), linkNow,
+                new Date(Date.now() + 3600000).toISOString());
+        return token;
+    }
+    const revocableLegacyToken = await seedLegacyInvitation("gsi_legacy_revoke_test");
+    const activeLegacyToken = await seedLegacyInvitation("gsi_legacy_accept_test");
 
     const adminInvitationList = await worker.fetch(new Request("https://api.example.test/api/admin/guardians/invitations", {
         headers: { cookie: "tahouri_admin_session=" + adminSessionToken }
     }), env);
     assert.equal(adminInvitationList.status, 200);
     const listedInvitations = await adminInvitationList.json();
-    assert.ok(listedInvitations.invitations.some(item => item.invitationId === invitationBody.invitation.invitationId));
-    assert.equal(JSON.stringify(listedInvitations).includes(invitationBody.invitation.token), false,
+    assert.ok(listedInvitations.invitations.some(item => item.invitationId === "gsi_legacy_revoke_test"));
+    assert.equal(JSON.stringify(listedInvitations).includes(revocableLegacyToken), false,
         "The admin invitation listing must never disclose bearer tokens.");
 
-    const revocableInvitationResponse = await worker.fetch(new Request("https://api.example.test/api/admin/guardians/invitations", {
-        method: "POST",
-        headers: { cookie: "tahouri_admin_session=" + adminSessionToken, origin: env.ADMIN_ORIGIN,
-            "content-type": "application/json" },
-        body: JSON.stringify({ studentId: linkedStudentId })
-    }), env);
-    assert.equal(revocableInvitationResponse.status, 201);
-    const revocableInvitation = (await revocableInvitationResponse.json()).invitation;
     const revokeInvitationResponse = await worker.fetch(new Request("https://api.example.test/api/admin/guardians/invitations/revoke", {
         method: "POST",
         headers: { cookie: "tahouri_admin_session=" + adminSessionToken, origin: env.ADMIN_ORIGIN,
             "content-type": "application/json" },
-        body: JSON.stringify({ invitationId: revocableInvitation.invitationId })
+        body: JSON.stringify({ invitationId: "gsi_legacy_revoke_test" })
     }), env);
-    assert.equal(revokeInvitationResponse.status, 200, "An administrator must be able to revoke an unused invitation.");
+    assert.equal(revokeInvitationResponse.status, 200,
+        "An administrator must retain the ability to revoke an unused legacy invitation.");
+
     const revokedAccept = await worker.fetch(new Request("https://api.example.test/api/guardians/invitations/accept", {
         method: "POST",
         headers: { cookie: "tahouri_guardian_session=" + guardianLinkSessionToken,
             origin: env.APP_ORIGIN, "content-type": "application/json" },
-        body: JSON.stringify({ invitationToken: revocableInvitation.token })
+        body: JSON.stringify({ invitationToken: revocableLegacyToken })
     }), env);
-    assert.equal(revokedAccept.status, 400, "A revoked invitation must not be accepted.");
+    assert.equal(revokedAccept.status, 410, "Legacy invitation acceptance must be disabled even for revoked tokens.");
 
     const adminInvitationWithoutSession = await worker.fetch(new Request("https://api.example.test/api/admin/guardians/invitations", {
         method: "POST", headers: { origin: env.ADMIN_ORIGIN, "content-type": "application/json" },
         body: JSON.stringify({ studentId: linkedStudentId })
     }), env);
-    assert.equal(adminInvitationWithoutSession.status, 401,
-        "A guardian invitation must never be issued without an authenticated administrator.");
+    assert.equal(adminInvitationWithoutSession.status, 410,
+        "Legacy invitation issuance must remain disabled regardless of admin session state.");
 
     const unauthenticatedAccept = await request(worker, env, "/api/guardians/invitations/accept", "POST", {
-        invitationToken: invitationBody.invitation.token
+        invitationToken: activeLegacyToken
     });
-    assert.equal(unauthenticatedAccept.status, 401,
-        "A student invitation cannot be accepted without a verified guardian session.");
+    assert.equal(unauthenticatedAccept.status, 410,
+        "The legacy invitation acceptance route must be gone.");
 
     const guardianAccept = await worker.fetch(new Request("https://api.example.test/api/guardians/invitations/accept", {
         method: "POST",
         headers: { cookie: "tahouri_guardian_session=" + guardianLinkSessionToken,
             origin: env.APP_ORIGIN, "content-type": "application/json" },
-        body: JSON.stringify({ invitationToken: invitationBody.invitation.token })
+        body: JSON.stringify({ invitationToken: activeLegacyToken })
     }), env);
-    assert.equal(guardianAccept.status, 200, "A verified guardian must be able to accept a valid invitation.");
-    assert.deepEqual(await guardianAccept.json(), { ok: true, linked: true, studentId: linkedStudentId });
-    assert.equal(db.prepare("SELECT status FROM guardian_student_links WHERE guardian_account_id = (SELECT guardian_account_id FROM guardian_sessions WHERE session_hash = ?) AND student_id = ?")
-        .get(await sha256(guardianLinkSessionToken), linkedStudentId).status, "active");
-    assert.ok(db.prepare("SELECT consumed_at FROM guardian_student_invitations WHERE invitation_id = ?")
-        .get(invitationBody.invitation.invitationId).consumed_at);
-
-    const reusedInvitation = await worker.fetch(new Request("https://api.example.test/api/guardians/invitations/accept", {
-        method: "POST",
-        headers: { cookie: "tahouri_guardian_session=" + guardianLinkSessionToken,
-            origin: env.APP_ORIGIN, "content-type": "application/json" },
-        body: JSON.stringify({ invitationToken: invitationBody.invitation.token })
-    }), env);
-    assert.equal(reusedInvitation.status, 400, "A consumed invitation must not be reusable.");
+    assert.equal(guardianAccept.status, 410,
+        "A verified guardian must not activate a link through a legacy invitation.");
+    assert.equal(Number(db.prepare("SELECT COUNT(*) AS n FROM guardian_student_links WHERE student_id = ? AND status = 'active'")
+        .get(linkedStudentId).n), 0,
+        "Legacy invitation attempts must never create an active guardian-student link.");
+    assert.equal(db.prepare("SELECT consumed_at FROM guardian_student_invitations WHERE invitation_id = 'gsi_legacy_accept_test'")
+        .get().consumed_at, null, "A disabled legacy invitation must not be consumed.");
 
     const guardianStudents = await worker.fetch(new Request("https://api.example.test/api/guardians/students", {
         method: "GET", headers: { cookie: "tahouri_guardian_session=" + guardianLinkSessionToken }
     }), env);
     assert.equal(guardianStudents.status, 200);
     const guardianStudentsBody = await guardianStudents.json();
-    assert.equal(guardianStudentsBody.students.length, 1);
-    assert.equal(guardianStudentsBody.students[0].studentId, linkedStudentId);
-    assert.equal(guardianStudentsBody.students[0].fullName, linkedStudentName);
+    assert.deepEqual(guardianStudentsBody.students, [],
+        "A guardian without student approval must have no linked students.");
 
     // A second verified guardian must not see the first guardian's linked students.
     const isolatedGuardianId = "guardian-isolation-test";
@@ -549,35 +541,25 @@ async function main() {
     assert.deepEqual((await isolatedGuardianStudents.json()).students, [],
         "A different verified guardian must not see another guardian's student links.");
 
-    // Two guardians racing to accept one invitation must produce exactly one link and one success.
+    // Concurrent attempts to use a legacy invitation must both fail closed and create no link.
     const raceStudentId = "student-guardian-invitation-race";
     await db.prepare("INSERT INTO student_accounts (student_id, full_name, grade_id, status, activation_status, created_at, updated_at) VALUES (?, ?, 'grade6', 'active', 'inactive', ?, ?)")
         .run(raceStudentId, "دانش‌آموز آزمون رقابت دعوت‌نامه", linkNow, linkNow);
-    const raceInvitationResponse = await worker.fetch(new Request("https://api.example.test/api/admin/guardians/invitations", {
-        method: "POST",
-        headers: { cookie: "tahouri_admin_session=" + adminSessionToken, origin: env.ADMIN_ORIGIN,
-            "content-type": "application/json" },
-        body: JSON.stringify({ studentId: raceStudentId })
-    }), env);
-    assert.equal(raceInvitationResponse.status, 201);
-    const raceInvitation = (await raceInvitationResponse.json()).invitation;
+    const raceLegacyToken = await seedLegacyInvitation("gsi_legacy_race_test");
     const raceAcceptRequests = [guardianLinkSessionToken, isolatedSessionToken].map(sessionToken =>
         worker.fetch(new Request("https://api.example.test/api/guardians/invitations/accept", {
             method: "POST",
             headers: { cookie: "tahouri_guardian_session=" + sessionToken,
                 origin: env.APP_ORIGIN, "content-type": "application/json" },
-            body: JSON.stringify({ invitationToken: raceInvitation.token })
+            body: JSON.stringify({ invitationToken: raceLegacyToken })
         }), env));
     const raceAcceptResponses = await Promise.all(raceAcceptRequests);
-    assert.deepEqual(raceAcceptResponses.map(response => response.status).sort((a, b) => a - b), [200, 400],
-        "Exactly one guardian may win a concurrent invitation acceptance.");
+    assert.deepEqual(raceAcceptResponses.map(response => response.status), [410, 410],
+        "Concurrent legacy invitation attempts must both be rejected.");
     assert.equal(Number(db.prepare("SELECT COUNT(*) AS n FROM guardian_student_links WHERE student_id = ? AND status = 'active'")
-        .get(raceStudentId).n), 1, "A concurrent invitation acceptance must create exactly one active guardian link.");
-    const raceConsumedBy = db.prepare("SELECT consumed_by_guardian_account_id FROM guardian_student_invitations WHERE invitation_id = ?")
-        .get(raceInvitation.invitationId).consumed_by_guardian_account_id;
-    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM guardian_student_links WHERE student_id = ? AND guardian_account_id = ? AND status = 'active'")
-        .get(raceStudentId, raceConsumedBy).n, 1,
-        "The only active link must belong to the guardian who consumed the invitation.");
+        .get(raceStudentId).n), 0, "Legacy invitation races must not create an active link.");
+    assert.equal(db.prepare("SELECT consumed_at FROM guardian_student_invitations WHERE invitation_id = 'gsi_legacy_race_test'")
+        .get().consumed_at, null, "Rejected legacy invitation attempts must not consume the token.");
 
     const expiredToken = "b".repeat(64);
     const expiredInvitationId = "gsi_expired_test";
@@ -590,7 +572,7 @@ async function main() {
             origin: env.APP_ORIGIN, "content-type": "application/json" },
         body: JSON.stringify({ invitationToken: expiredToken })
     }), env);
-    assert.equal(expiredAccept.status, 400, "An expired invitation must not create a guardian-student link.");
+    assert.equal(expiredAccept.status, 410, "The legacy invitation acceptance endpoint must reject expired invitations with the disabled-route response.");
     assert.equal(db.prepare("SELECT consumed_at FROM guardian_student_invitations WHERE invitation_id = ?")
         .get(expiredInvitationId).consumed_at, null);
 
