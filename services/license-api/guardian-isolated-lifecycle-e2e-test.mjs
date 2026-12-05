@@ -4,8 +4,8 @@ import crypto from "node:crypto";
 const API = "https://tahouri-guardian-e2e-isolated-20261205.asadtahouri1986.workers.dev";
 const STUDENT_ORIGIN = "https://tahouri-student-e2e-isolated-20261205.asadtahouri1986.workers.dev";
 const GUARDIAN_ORIGIN = "https://tahouri-guardian-portal-e2e-20261205.asadtahouri1986.workers.dev";
-const STUDENT_ID = "e2e-guardian-student-20261205-b";
-const ACTIVATION_CODE = "THR-GRADE6-1405-E2EB20261205D4F6A8C1";
+const STUDENT_ID = "e2e-guardian-student-20261205-c";
+const ACTIVATION_CODE = "THR-GRADE6-1405-E2EC20261205F1A3B7D9";
 const MOBILE = "09120000001"; // Synthetic number; OTP test mode does not send SMS.
 
 async function call(path, { method = "GET", body, origin, token, expectedStatus } = {}) {
@@ -66,7 +66,7 @@ const otp = await call("/api/guardians/otp/request", {
   method: "POST", origin: GUARDIAN_ORIGIN,
   body: { fullName: "Synthetic E2E Guardian", mobile: MOBILE }
 });
-assert.match(otp.testCode || "", /^\\d{6}$/, "Test-only OTP must be returned only in isolated test mode.");
+assert.match(otp.testCode || "", /^[0-9]{6}$/, "Test-only OTP must be returned only in isolated test mode.");
 const verified = await call("/api/guardians/otp/verify", {
   method: "POST", origin: GUARDIAN_ORIGIN,
   body: { challengeId: otp.challengeId, code: otp.testCode }
