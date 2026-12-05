@@ -13,11 +13,12 @@ async function request(url, init = {}) {
 
 for (const origin of [studentOrigin, guardianOrigin]) {
   const response = await request(apiBase + "/health", { headers: { Origin: origin } });
-  assert.equal(response.status, 200, `API health must respond for ${origin}.`);
+  const healthBody = await response.text();
+  assert.equal(response.status, 200, `API health must respond for ${origin}; HTTP ${response.status}: ${healthBody}`);
   assert.equal(response.headers.get("access-control-allow-origin"), origin,
     `API CORS must explicitly allow ${origin}.`);
   assert.equal(response.headers.get("access-control-allow-credentials"), "true");
-  const health = await response.json();
+  const health = JSON.parse(healthBody);
   assert.equal(health.status, "healthy");
   assert.equal(health.database, "connected");
   assert.equal(health.schemaVersion, 12);
