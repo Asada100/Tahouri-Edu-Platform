@@ -10,8 +10,13 @@ for (const name of [
   "0003_activation_integrity_indexes.sql",
   "0004_student_accounts.sql",
   "0005_student_activation_status.sql",
+  "0006_guardian_accounts_and_otp.sql",
+  "0007_guardian_sessions.sql",
+  "0008_guardian_student_invitations.sql",
+  "0009_guardian_pending_contact_unique.sql",
   "0010_student_progress_snapshots.sql",
-  "0011_student_sync_challenges.sql"
+  "0011_student_sync_challenges.sql",
+  "0012_guardian_in_app_link_requests.sql"
 ]) db.exec(await readFile(new URL("./migrations/" + name, import.meta.url), "utf8"));
 
 class TestD1Statement {
