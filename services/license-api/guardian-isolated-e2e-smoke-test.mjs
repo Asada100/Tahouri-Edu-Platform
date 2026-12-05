@@ -58,7 +58,7 @@ assert.match(studentPageBody, /TAHOURI_LICENSE_API_BASE_URL/);
 assert.match(studentPageBody, /TAHOURI_GUARDIAN_API_BASE_URL/);
 assert.match(studentPageBody, /TAHOURI_LICENSE_PUBLIC_KEY_PEM/,
   "Student app must receive the isolated API URL and matching public key at runtime.");
-assert.match(studentPageBody, /engine\\/ui\\/guardianLinkApproval\\.js/);
+assert.ok(studentPageBody.includes("engine/ui/guardianLinkApproval.js"));
 
 const guardianHealth = await request(guardianOrigin + "/health");
 assert.equal(guardianHealth.status, 200);
@@ -69,9 +69,9 @@ assert.match(await guardianPage.text(), /درگاه والدین طهوری/);
 const guardianApp = await request(guardianOrigin + "/app.js");
 assert.equal(guardianApp.status, 200);
 const guardianJs = await guardianApp.text();
-assert.match(guardianJs, /tahouri-guardian-e2e-isolated-20261205\\.asadtahouri1986\\.workers\\.dev\\/api\\/guardians\\//);
+assert.ok(guardianJs.includes("tahouri-guardian-e2e-isolated-20261205.asadtahouri1986.workers.dev/api/guardians/"));
 assert.match(guardianJs, /link-requests/);
-assert.doesNotMatch(guardianJs, /invitations\\/accept/,
+assert.ok(!guardianJs.includes("invitations/accept"),
   "Guardian portal must not expose legacy invitation acceptance.");
 
 console.log("PASS: isolated API/D1 health, both CORS origins, student public-key injection, PR source pin, and parent request route.");
