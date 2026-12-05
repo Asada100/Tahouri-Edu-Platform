@@ -51,13 +51,14 @@ assert.equal(studentHead.status, 200);
 assert.equal(studentHead.headers.get("x-tahouri-preview-commit"), expectedCommit,
   "Student app proxy must serve the tested PR source.");
 const studentPage = await request(studentOrigin + "/");
-assert.equal(studentPage.status, 200);
-const studentHtml = await studentPage.text();
-assert.match(studentHtml, /TAHOURI_LICENSE_API_BASE_URL/);
-assert.match(studentHtml, /TAHOURI_GUARDIAN_API_BASE_URL/);
-assert.match(studentHtml, /TAHOURI_LICENSE_PUBLIC_KEY_PEM/,
+const studentPageBody = await studentPage.text();
+assert.equal(studentPage.status, 200,
+  `Student app GET must return HTTP 200; received ${studentPage.status}: ${studentPageBody.slice(0, 1200)}`);
+assert.match(studentPageBody, /TAHOURI_LICENSE_API_BASE_URL/);
+assert.match(studentPageBody, /TAHOURI_GUARDIAN_API_BASE_URL/);
+assert.match(studentPageBody, /TAHOURI_LICENSE_PUBLIC_KEY_PEM/,
   "Student app must receive the isolated API URL and matching public key at runtime.");
-assert.match(studentHtml, /engine\/ui\/guardianLinkApproval\.js/);
+assert.match(studentPageBody, /engine\\/ui\\/guardianLinkApproval\\.js/);
 
 const guardianHealth = await request(guardianOrigin + "/health");
 assert.equal(guardianHealth.status, 200);
@@ -68,9 +69,9 @@ assert.match(await guardianPage.text(), /درگاه والدین طهوری/);
 const guardianApp = await request(guardianOrigin + "/app.js");
 assert.equal(guardianApp.status, 200);
 const guardianJs = await guardianApp.text();
-assert.match(guardianJs, /tahouri-guardian-e2e-isolated-20261205\.asadtahouri1986\.workers\.dev\/api\/guardians\//);
+assert.match(guardianJs, /tahouri-guardian-e2e-isolated-20261205\\.asadtahouri1986\\.workers\\.dev\\/api\\/guardians\\//);
 assert.match(guardianJs, /link-requests/);
-assert.doesNotMatch(guardianJs, /invitations\/accept/,
+assert.doesNotMatch(guardianJs, /invitations\\/accept/,
   "Guardian portal must not expose legacy invitation acceptance.");
 
 console.log("PASS: isolated API/D1 health, both CORS origins, student public-key injection, PR source pin, and parent request route.");
