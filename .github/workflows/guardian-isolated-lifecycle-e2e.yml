@@ -27,4 +27,6 @@ jobs:
         with:
           node-version: 24
       - name: Run isolated guardian-to-student lifecycle
+        env:
+          TAHOURI_E2E_ADMIN_PASSWORD: ${{ secrets.TAHOURI_E2E_ADMIN_PASSWORD }}
         run: node services/license-api/guardian-isolated-lifecycle-e2e-test.mjs
