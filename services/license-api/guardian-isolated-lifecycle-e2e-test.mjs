@@ -8,7 +8,7 @@ const STUDENT_ID = "e2e-guardian-student-20261205";
 const ACTIVATION_CODE = "THR-GRADE6-1405-E2E20261205A7B9C2D";
 const MOBILE = "09120000001"; // Synthetic number; OTP test mode does not send SMS.
 
-async function call(path, { method = "GET", body, origin, token } = {}) {
+async function call(path, { method = "GET", body, origin, token, expectedStatus } = {}) {
   const headers = { Origin: origin };
   if (body !== undefined) headers["Content-Type"] = "application/json";
   if (token) headers.Authorization = "Bearer " + token;
@@ -19,7 +19,8 @@ async function call(path, { method = "GET", body, origin, token } = {}) {
   const text = await response.text();
   let data;
   try { data = JSON.parse(text); } catch { throw new Error(path + " returned non-JSON " + response.status + ": " + text.slice(0, 300)); }
-  assert.equal(response.ok, true, path + " failed (" + response.status + "): " + JSON.stringify(data));
+  if (expectedStatus !== undefined) assert.equal(response.status, expectedStatus, path + " returned an unexpected status: " + JSON.stringify(data));
+  else assert.equal(response.ok, true, path + " failed (" + response.status + "): " + JSON.stringify(data));
   return data;
 }
 
@@ -29,7 +30,7 @@ function canonical(value) {
   return "{" + Object.keys(value).sort().map(key => JSON.stringify(key) + ":" + canonical(value[key])).join(",") + "}";
 }
 
-async function signedStudentCall(path, purpose, requestId = "", decision = "") {
+async function signedStudentCall(path, purpose, requestId = "", decision = "", expectedStatus) {
   const challenge = await call("/api/students/guardian-link-requests/challenge", {
     method: "POST", origin: STUDENT_ORIGIN,
     body: { licenseId, deviceId }
@@ -42,7 +43,7 @@ async function signedStudentCall(path, purpose, requestId = "", decision = "") {
   }).toString("base64");
   const body = { licenseId, deviceId, nonce: challenge.nonce, timestamp, signature };
   if (path.endsWith("/resolve")) Object.assign(body, { requestId, decision });
-  return call(path, { method: "POST", origin: STUDENT_ORIGIN, body });
+  return call(path, { method: "POST", origin: STUDENT_ORIGIN, body, expectedStatus });
 }
 
 const device = crypto.generateKeyPairSync("ec", { namedCurve: "prime256v1" });
@@ -97,5 +98,6 @@ const students = await call("/api/guardians/students", {
 assert.ok(students.students.some(student => student.studentId === STUDENT_ID));
 console.log("PASS: guardian student list contains the approved student.");
 
-const replay = await signedStudentCall("/api/students/guardian-link-requests/resolve", "resolve", requestId, "approve");
-assert.fail("Replay unexpectedly succeeded: " + JSON.stringify(replay));
+const replay = await signedStudentCall("/api/students/guardian-link-requests/resolve", "resolve", requestId, "approve", 409);
+assert.equal(replay.ok, false);
+console.log("PASS: replayed approval is rejected.");
