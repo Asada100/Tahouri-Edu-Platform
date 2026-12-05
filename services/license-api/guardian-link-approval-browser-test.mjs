@@ -12,7 +12,7 @@ try {
     window.__decision = null;
     window.TahouriStudentProgressSync = {
       getGuardianLinkRequests: async () => ({ requests: [
-        { requestId: "request-01", guardianName: '<img src=x onerror="window.__xss=true">' }
+        { requestId: "request-01", guardianName: '<img src=x onerror="window.__xss=true">', createdAt: "2026-12-05T10:30:00.000Z" }
       ] }),
       resolveGuardianLinkRequest: async (id, decision) => {
         if (id !== "request-01") throw new Error("شناسه درخواست نامعتبر است.");
@@ -26,6 +26,8 @@ try {
   assert.equal(await page.locator("#guardianLinkApproval").isVisible(), true);
   assert.equal(await page.locator("#guardianLinkApproval img").count(), 0);
   assert.match(await page.locator("#guardianLinkApproval").innerText(), /<img src=x/);
+  assert.match(await page.locator("#guardianLinkApproval").innerText(), /زمان درخواست:/,
+    "Student must see when the guardian request was created.");
   await page.getByRole("button", { name: "تأیید اتصال" }).click();
   assert.equal(await page.evaluate(() => window.__decision), "approve");
   assert.equal(await page.locator("#guardianLinkApproval").isVisible(), false);
