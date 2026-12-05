@@ -1,0 +1,30 @@
+name: Guardian Isolated Lifecycle E2E
+
+on:
+  push:
+    branches:
+      - architecture/single-app-role-access
+    paths:
+      - "services/license-api/guardian-isolated-lifecycle-e2e-test.mjs"
+      - ".github/workflows/guardian-isolated-lifecycle-e2e.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: guardian-isolated-lifecycle-e2e
+  cancel-in-progress: true
+
+jobs:
+  lifecycle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Setup Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+      - name: Run isolated guardian-to-student lifecycle
+        run: node services/license-api/guardian-isolated-lifecycle-e2e-test.mjs
