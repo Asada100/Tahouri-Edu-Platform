@@ -1311,9 +1311,48 @@ async function main() {
     assert.deepEqual((await guardianBStudentsBeforeApproval.json()).students, [],
         "Guardian B must have no linked students before student-device approval.");
 
+    // Use a dedicated active synthetic student/license; student-1 was intentionally archived earlier.
+    const guardianDeviceStudentId = "guardian-device-flow-student";
+    const guardianDeviceLicenseId = "lic_guardian_device_flow";
+    const guardianDeviceBinding = "guardian-device-flow-installation";
+    const guardianDeviceKeyId = "guardian-device-flow-key";
+    const guardianDeviceNow = new Date().toISOString();
+    const guardianDeviceUntil = new Date(Date.now() + 86400000).toISOString();
+    const guardianDevicePair = crypto.generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+    const guardianDevicePublicJwk = guardianDevicePair.publicKey.export({ format: "jwk" });
+    db.prepare("INSERT INTO student_accounts (student_id, full_name, grade_id, status, activation_status, created_at, updated_at) VALUES (?, ?, 'grade6', 'active', 'active', ?, ?)")
+        .run(guardianDeviceStudentId, "Synthetic Guardian Approval Student", guardianDeviceNow, guardianDeviceNow);
+    const guardianDeviceClaims = {
+        productId: "tahouri-edu", licenseId: guardianDeviceLicenseId,
+        studentId: guardianDeviceStudentId, gradeScope: "grade6",
+        installationBinding: guardianDeviceBinding, deviceKeyId: guardianDeviceKeyId,
+        academicYear: String(year)
+    };
+    const guardianDeviceSigner = crypto.createSign("RSA-SHA256");
+    guardianDeviceSigner.update(JSON.stringify(guardianDeviceClaims));
+    guardianDeviceSigner.end();
+    const guardianDeviceEntitlement = JSON.stringify({
+        claims: guardianDeviceClaims,
+        signature: guardianDeviceSigner.sign(pair.privateKey, "base64")
+    });
+    db.prepare("INSERT INTO licenses (license_id, product_id, student_id, grade_id, academic_year, valid_from, valid_until, installation_binding, status, entitlement_json, device_key_id, device_public_key_jwk, created_at) VALUES (?, 'tahouri-edu', ?, 'grade6', ?, ?, ?, ?, 'active', ?, ?, ?, ?)")
+        .run(guardianDeviceLicenseId, guardianDeviceStudentId, String(year),
+            new Date(Date.now() - 60000).toISOString(), guardianDeviceUntil,
+            guardianDeviceBinding, guardianDeviceEntitlement, guardianDeviceKeyId,
+            JSON.stringify(guardianDevicePublicJwk), guardianDeviceNow);
+    const guardianDeviceSnapshot = JSON.stringify({
+        schemaVersion: 1, generatedAt: guardianDeviceNow,
+        statistics: { overall: { totalActivities: 4, totalScore: 360, averageScore: 90, bestScore: 90, totalCorrect: 36, totalWrong: 4 }, subjects: {}, chapters: {}, activities: {} },
+        dailyLearning: { days: {}, currentStreak: 2, bestStreak: 2, lastCompletedDate: guardianDeviceNow.slice(0, 10) }
+    });
+    db.prepare("INSERT INTO student_progress_snapshots (snapshot_id, student_id, license_id, device_key_id, schema_version, snapshot_date, payload_json, payload_hash, created_at) VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?)")
+        .run("snapshot_guardian_device_flow", guardianDeviceStudentId, guardianDeviceLicenseId,
+            guardianDeviceKeyId, guardianDeviceNow.slice(0, 10), guardianDeviceSnapshot,
+            await sha256(guardianDeviceSnapshot), guardianDeviceNow);
+
     // Exercise the complete in-memory parent -> student -> signed approval -> report path.
     const realFlowRequest = await guardianApi("/api/guardians/link-requests", "POST",
-        { studentId: "student-1" }, guardianAToken);
+        { studentId: guardianDeviceStudentId }, guardianAToken);
     assert.equal(realFlowRequest.status, 202, "An authenticated guardian request must be accepted.");
     const realFlowRequestBody = await realFlowRequest.json();
     assert.equal(realFlowRequestBody.requestReceived, true);
@@ -1321,17 +1360,19 @@ async function main() {
     async function signedGuardianDeviceRequest(pathName, purpose, requestId = "", decision = "", signatureOverride) {
         const challengeResponse = await request(worker, env,
             "/api/students/guardian-link-requests/challenge", "POST",
-            { licenseId: stored.license_id, deviceId: deviceKeyId });
-        assert.equal(challengeResponse.status, 200, "The active licensed student device must receive a one-time proof challenge.");
-        const challenge = await challengeResponse.json();
+            { licenseId: guardianDeviceLicenseId, deviceId: guardianDeviceKeyId });
+        const challengeText = await challengeResponse.clone().text();
+        assert.equal(challengeResponse.status, 200,
+            "The active synthetic student device must receive a one-time proof challenge: " + challengeText);
+        const challenge = JSON.parse(challengeText);
         const timestamp = Date.now();
         const signedPayload = { purpose, requestId, decision };
         const signedText = challenge.nonce + "." + String(timestamp) + "." + canonical(signedPayload);
         const signature = signatureOverride || crypto.sign("sha256", Buffer.from(signedText), {
-            key: devicePair.privateKey, dsaEncoding: "ieee-p1363"
+            key: guardianDevicePair.privateKey, dsaEncoding: "ieee-p1363"
         }).toString("base64");
         const body = {
-            licenseId: stored.license_id, deviceId: deviceKeyId,
+            licenseId: guardianDeviceLicenseId, deviceId: guardianDeviceKeyId,
             nonce: challenge.nonce, timestamp, signature
         };
         if (pathName.endsWith("/resolve")) {
@@ -1362,14 +1403,14 @@ async function main() {
     const approvalBody = await approval.json();
     assert.equal(approvalBody.ok, true);
     const approvedLink = db.prepare(
-        "SELECT status FROM guardian_student_links WHERE guardian_account_id=? AND student_id='student-1'"
+        "SELECT status FROM guardian_student_links WHERE guardian_account_id=? AND student_id=?"
     ).get(db.prepare("SELECT guardian_account_id FROM guardian_sessions WHERE session_hash=?")
-        .get(await sha256(guardianAToken)).guardian_account_id);
+        .get(await sha256(guardianAToken)).guardian_account_id, guardianDeviceStudentId);
     assert.equal(approvedLink.status, "active");
 
     const replayedApproval = await request(worker, env,
         "/api/students/guardian-link-requests/resolve", "POST", {
-            licenseId: stored.license_id, deviceId: deviceKeyId,
+            licenseId: guardianDeviceLicenseId, deviceId: guardianDeviceKeyId,
             nonce: "0".repeat(64), timestamp: Date.now(),
             signature: Buffer.alloc(64).toString("base64"),
             requestId: approvedRequestId, decision: "approve"
@@ -1383,19 +1424,19 @@ async function main() {
     assert.equal(guardianBStudentsAfterApproval.status, 200);
     const guardianAStudentRows = (await guardianAStudentsAfterApproval.json()).students;
     assert.equal(guardianAStudentRows.length, 1);
-    assert.equal(guardianAStudentRows[0].studentId, "student-1");
+    assert.equal(guardianAStudentRows[0].studentId, guardianDeviceStudentId);
     assert.deepEqual((await guardianBStudentsAfterApproval.json()).students, [],
         "A different guardian must not see a student who approved only Guardian A.");
 
     const guardianARealReport = await guardianApi(
-        "/api/guardians/students/student-1/report", "GET", undefined, guardianAToken);
+        "/api/guardians/students/" + guardianDeviceStudentId + "/report", "GET", undefined, guardianAToken);
     assert.equal(guardianARealReport.status, 200,
         "The guardian must gain report access only after the student's valid approval.");
     const guardianARealReportBody = await guardianARealReport.json();
     assert.equal(guardianARealReportBody.available, true);
-    assert.equal(guardianARealReportBody.reports[0].report.statistics.overall.totalActivities, 1);
+    assert.equal(guardianARealReportBody.reports[0].report.statistics.overall.totalActivities, 4);
     const guardianBCrossReport = await guardianApi(
-        "/api/guardians/students/student-1/report", "GET", undefined, guardianBToken);
+        "/api/guardians/students/" + guardianDeviceStudentId + "/report", "GET", undefined, guardianBToken);
     assert.equal(guardianBCrossReport.status, 404,
         "A guardian without student approval must not read the student's report.");
 
