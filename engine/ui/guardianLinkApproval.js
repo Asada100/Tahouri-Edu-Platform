@@ -20,7 +20,11 @@
    requests.forEach(item=>{
     const card=document.createElement("article");
     const name=document.createElement("strong");name.textContent=String(item.guardianName||"والد");
-    const time=document.createElement("p");time.textContent="درخواست اتصال به پروفایل شما";
+    const time=document.createElement("p");
+    const createdAt=Date.parse(item.createdAt||"");
+    time.textContent=Number.isFinite(createdAt)
+     ?"زمان درخواست: "+new Intl.DateTimeFormat("fa-IR",{dateStyle:"medium",timeStyle:"short"}).format(new Date(createdAt))
+     :"درخواست اتصال به پروفایل شما";
     const approve=document.createElement("button");approve.type="button";approve.textContent="تأیید اتصال";
     const reject=document.createElement("button");reject.type="button";reject.textContent="رد درخواست";
     const status=document.createElement("p");status.setAttribute("role","status");
