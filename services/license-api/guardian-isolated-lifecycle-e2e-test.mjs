@@ -82,6 +82,22 @@ const requested = await call("/api/guardians/link-requests", {
 assert.equal(requested.requestReceived, true);
 console.log("PASS: guardian request created.");
 
+// A second, independent device identity must not be able to obtain a challenge
+// for the first student's license or inspect/approve that student's request.
+const secondDevice = crypto.generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+const secondDeviceId = "e2e-device-guardian-secondary-20261205";
+assert.notEqual(secondDeviceId, deviceId);
+assert.notDeepEqual(
+  secondDevice.publicKey.export({ format: "jwk" }),
+  publicKeyJwk,
+  "The second device must use an independent public key."
+);
+await call("/api/students/guardian-link-requests/challenge", {
+  method: "POST", origin: STUDENT_ORIGIN,
+  body: { licenseId, deviceId: secondDeviceId }, expectedStatus: 403
+});
+console.log("PASS: independent second device identity is denied a challenge for the first device's license.");
+
 const pending = await signedStudentCall("/api/students/guardian-link-requests/pending", "pending");
 assert.equal(pending.requests.length, 1);
 const requestId = pending.requests[0].requestId;
