@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 const apiBase = "https://tahouri-guardian-preview-20261130.asadtahouri1986.workers.dev/api";
 const studentOrigin = "https://tahouri-student-preview-20261203.asadtahouri1986.workers.dev";
 const studentPreview = studentOrigin + "/";
-const expectedCommit = "365cbf6866403f1aba58560965dd85e68fc1f103";
+const expectedCommit = "240ccbeba346155e83b30a1f0cea833b79f3b850";
 
 const healthResponse = await fetch(apiBase + "/health", {
   headers: { Origin: studentOrigin },
