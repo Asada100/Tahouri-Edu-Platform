@@ -4,8 +4,11 @@ import crypto from "node:crypto";
 const API = "https://tahouri-guardian-e2e-isolated-20261205.asadtahouri1986.workers.dev";
 const STUDENT_ORIGIN = "https://tahouri-student-e2e-isolated-20261205.asadtahouri1986.workers.dev";
 const GUARDIAN_ORIGIN = "https://tahouri-guardian-portal-e2e-20261205.asadtahouri1986.workers.dev";
-const STUDENT_ID = "e2e-guardian-student-20261205-c";
-const ACTIVATION_CODE = "THR-GRADE6-1405-E2EC20261205F1A3B7D9";
+const runId = process.env.GITHUB_RUN_ID || String(Date.now());
+const runAttempt = process.env.GITHUB_RUN_ATTEMPT || "1";
+const STUDENT_ID = `e2e-guardian-${runId}-${runAttempt}`;
+const ACADEMIC_YEAR = process.env.TAHOURI_E2E_ACADEMIC_YEAR || "1405";
+let ACTIVATION_CODE;
 const MOBILE = "09120000001"; // Synthetic number; OTP test mode does not send SMS.
 
 async function call(path, { method = "GET", body, origin, token, expectedStatus } = {}) {
@@ -22,6 +25,69 @@ async function call(path, { method = "GET", body, origin, token, expectedStatus 
   if (expectedStatus !== undefined) assert.equal(response.status, expectedStatus, path + " returned an unexpected status: " + JSON.stringify(data));
   else assert.equal(response.ok, true, path + " failed (" + response.status + "): " + JSON.stringify(data));
   return data;
+}
+
+async function provisionFreshStudent() {
+  const password = process.env.TAHOURI_E2E_ADMIN_PASSWORD;
+  assert.ok(password && password.length >= 16,
+    "Set the TAHOURI_E2E_ADMIN_PASSWORD GitHub Actions secret (minimum 16 characters).");
+  const origin = new URL(API).origin;
+  const loginResponse = await fetch(API + "/api/admin/login", {
+    method: "POST",
+    headers: { Origin: origin, "Content-Type": "application/json" },
+    body: JSON.stringify({ password }),
+    cache: "no-store"
+  });
+  const loginText = await loginResponse.text();
+  let loginData;
+  try { loginData = JSON.parse(loginText); } catch {
+    throw new Error("Admin login returned non-JSON HTTP " + loginResponse.status);
+  }
+  assert.equal(loginResponse.status, 200,
+    "Isolated admin login failed: HTTP " + loginResponse.status + " " + JSON.stringify(loginData));
+  const cookies = loginResponse.headers.getSetCookie?.() || [];
+  const sessionCookie = cookies.map(value => value.split(";")[0])
+    .find(value => value.startsWith("tahouri_admin_session="));
+  assert.ok(sessionCookie, "Admin login did not return the expected session cookie.");
+
+  async function adminPost(path, body) {
+    const response = await fetch(API + path, {
+      method: "POST",
+      headers: {
+        Origin: origin,
+        "Content-Type": "application/json",
+        Cookie: sessionCookie
+      },
+      body: JSON.stringify(body),
+      cache: "no-store"
+    });
+    const raw = await response.text();
+    let data;
+    try { data = JSON.parse(raw); } catch {
+      throw new Error(path + " returned non-JSON HTTP " + response.status);
+    }
+    assert.equal(response.ok, true,
+      path + " failed (" + response.status + "): " + JSON.stringify(data));
+    return data;
+  }
+
+  const student = await adminPost("/api/admin/students", {
+    studentId: STUDENT_ID,
+    fullName: "Synthetic Guardian E2E Student",
+    gradeId: "grade6"
+  });
+  assert.equal(student.student?.studentId, STUDENT_ID);
+  const issued = await adminPost("/api/admin/codes", {
+    studentId: STUDENT_ID,
+    gradeId: "grade6",
+    academicYear: ACADEMIC_YEAR,
+    renewalMode: "promotion",
+    count: 1
+  });
+  assert.equal(Array.isArray(issued.codes) && issued.codes.length, 1,
+    "Admin API must issue exactly one fresh activation code.");
+  ACTIVATION_CODE = issued.codes[0];
+  console.log("PASS: isolated admin provisioned a unique synthetic student and one-time activation code.");
 }
 
 function canonical(value) {
@@ -45,6 +111,8 @@ async function signedStudentCall(path, purpose, requestId = "", decision = "", e
   if (path.endsWith("/resolve")) Object.assign(body, { requestId, decision });
   return call(path, { method: "POST", origin: STUDENT_ORIGIN, body, expectedStatus });
 }
+
+await provisionFreshStudent();
 
 const device = crypto.generateKeyPairSync("ec", { namedCurve: "prime256v1" });
 const deviceId = "e2e-device-guardian-20261205";
