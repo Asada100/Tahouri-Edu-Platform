@@ -202,6 +202,8 @@ const Screen = {
                 }
 
 
+                <section id="guardianLinkApproval" hidden aria-live="polite"></section>
+
                 <div class="home-buttons">
 
                     <button
@@ -348,6 +350,10 @@ const Screen = {
             guardianButton.onclick = function () {
                 if (typeof GuardianScreen !== "undefined") GuardianScreen.show();
             };
+        }
+
+        if (window.TahouriGuardianLinkApproval) {
+            window.TahouriGuardianLinkApproval.renderHome();
         }
 
         // =====================================

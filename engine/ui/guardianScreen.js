@@ -14,9 +14,9 @@
             app.innerHTML = `
 <section class="screen guardian-screen" dir="rtl">
   <h1>👨‍👩‍👧‍👦 پنل والدین</h1>
-  <p>برای مشاهده دانش‌آموزان متصل، ابتدا شماره همراه خود را تأیید کنید.</p>
   <div id="guardianStatus" role="status" aria-live="polite"></div>
   <section id="guardianLogin">
+    <p>برای مشاهده دانش‌آموزان متصل، ابتدا شماره همراه خود را تأیید کنید.</p>
     <label for="guardianName">نام و نام خانوادگی</label>
     <input id="guardianName" type="text" maxlength="120" autocomplete="name">
     <label for="guardianMobile">شماره همراه</label>
@@ -33,9 +33,11 @@
     <h3>دانش‌آموزان متصل</h3>
     <ul id="guardianStudents"></ul>
     <section id="guardianStudentReport" hidden aria-live="polite"></section>
-    <label for="guardianInvitation">کد دعوت دانش‌آموز</label>
-    <input id="guardianInvitation" type="text" autocomplete="off" maxlength="128">
-    <button id="guardianAcceptInvitation" type="button">اتصال دانش‌آموز</button>
+    <h3>درخواست اتصال به دانش‌آموز</h3>
+    <p>شناسه پروفایل دانش‌آموز را وارد کنید. درخواست در برنامه دانش‌آموز نمایش داده می‌شود و فقط پس از تأیید او اتصال برقرار خواهد شد.</p>
+    <label for="guardianStudentId">شناسه دانش‌آموز</label>
+    <input id="guardianStudentId" type="text" inputmode="text" autocomplete="off" maxlength="128">
+    <button id="guardianRequestLink" type="button">ارسال درخواست اتصال</button>
     <button id="guardianRefreshStudents" type="button">به‌روزرسانی فهرست</button>
     <button id="guardianLogout" type="button">خروج از حساب والد</button>
   </section>
@@ -199,18 +201,17 @@
                 finally { busy("guardianVerifyOtp", false); }
             };
 
-            $("guardianAcceptInvitation").onclick = async () => {
-                const field = $("guardianInvitation");
-                const token = field.value.trim();
-                if (!token) { status("کد دعوت را وارد کنید."); return; }
-                busy("guardianAcceptInvitation", true);
+            $("guardianRequestLink").onclick = async () => {
+                const field = $("guardianStudentId");
+                const studentId = field.value.trim();
+                if (!studentId) { status("شناسه دانش‌آموز را وارد کنید."); return; }
+                busy("guardianRequestLink", true);
                 try {
-                    await TahouriGuardianClient.acceptInvitation(token);
+                    const result = await TahouriGuardianClient.requestLink(studentId);
                     field.value = "";
-                    status("دانش‌آموز با موفقیت متصل شد.");
-                    await renderStudents();
-                } catch (error) { status(error.message); field.value = ""; }
-                finally { busy("guardianAcceptInvitation", false); }
+                    status(result.message || "درخواست ثبت شد؛ پس از تأیید دانش‌آموز، نام او در فهرست نمایش داده می‌شود.");
+                } catch (error) { status(error.message); }
+                finally { busy("guardianRequestLink", false); }
             };
 
             $("guardianRefreshStudents").onclick = async () => {

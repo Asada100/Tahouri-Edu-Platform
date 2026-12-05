@@ -1,0 +1,26 @@
+name: Guardian Isolated Negative Cases E2E
+
+on:
+  push:
+    branches:
+      - architecture/single-app-role-access
+    paths:
+      - "services/license-api/guardian-negative-cases-e2e-test.mjs"
+      - ".github/workflows/guardian-negative-cases-e2e.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  negative-cases:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Setup Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+      - name: Verify rejection and cross-student isolation
+        run: node services/license-api/guardian-negative-cases-e2e-test.mjs

@@ -32,14 +32,9 @@ try {
       },
       getSession: async () => ({ ok: true, authenticated: true, guardian: { fullName: "والد آزمایشی" } }),
       getStudents: async () => students,
-      acceptInvitation: async token => {
-        if (token !== "a".repeat(64)) throw new Error("کد دعوت آزمایشی نادرست است.");
-        students = [...students, {
-          studentId: "synthetic-guardian-student-02",
-          fullName: "دانش‌آموز آزمایشی دوم",
-          gradeId: "grade4"
-        }];
-        return { ok: true };
+      requestLink: async studentId => {
+        if (studentId !== "synthetic-student-02") throw new Error("شناسه آزمایشی نادرست است.");
+        return { ok: true, requestReceived: true, message: "درخواست برای تأیید دانش‌آموز ثبت شد." };
       },
       logout: async () => { throw new Error("شبکه قطع شد"); }
     };
@@ -60,10 +55,12 @@ try {
   assert.match(await page.locator("#guardianStudents").innerText(), /<img src=x/);
   assert.equal(await page.evaluate(() => window.__guardianXss), false);
 
-  await page.locator("#guardianInvitation").fill("a".repeat(64));
-  await page.locator("#guardianAcceptInvitation").click();
-  await page.getByText("دانش‌آموز آزمایشی دوم").waitFor();
-  assert.equal(await page.locator("#guardianStudents li").count(), 2);
+  await page.locator("#guardianStudentId").fill("synthetic-student-02");
+  await page.locator("#guardianRequestLink").click();
+  assert.match(await page.locator("#guardianStatus").innerText(), /درخواست برای تأیید دانش‌آموز ثبت شد/);
+  assert.equal(await page.locator("#guardianStudents li").count(), 1);
+  assert.equal(await page.locator("#guardianInvitation").count(), 0,
+    "The normal guardian UI must not expose a manual invitation token field.");
 
   await page.locator("#guardianLogout").click();
   await page.locator("#guardianLogin:not([hidden])").waitFor();

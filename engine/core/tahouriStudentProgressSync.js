@@ -82,6 +82,28 @@
    sync().then(x=>console.log("Tahouri progress sync:",x)).catch(e=>console.warn("Tahouri progress sync deferred:",e.message));
   },1800);
  }
- window.TahouriStudentProgressSync={sync,schedule,prepareActivation};
+
+ async function guardianLinkProof(purpose,requestId="",decision=""){
+  const who=identity(),d=await device(who.studentId);
+  if(!who.deviceKeyId||who.deviceKeyId!==d.deviceId)throw new Error("مجوز این پروفایل به کلید دستگاه فعلی متصل نیست.");
+  const challenge=await request("/students/guardian-link-requests/challenge",{method:"POST",
+   body:JSON.stringify({licenseId:who.licenseId,deviceId:d.deviceId})});
+  const timestamp=Date.now();
+  const payload={purpose,requestId:String(requestId||""),decision:String(decision||"")};
+  const message=challenge.nonce+"."+String(timestamp)+"."+canonical(payload);
+  const signature=await crypto.subtle.sign({name:"ECDSA",hash:"SHA-256"},d.keyPair.privateKey,new TextEncoder().encode(message));
+  return {licenseId:who.licenseId,deviceId:d.deviceId,nonce:challenge.nonce,timestamp,signature:base64(signature)};
+ }
+ async function getGuardianLinkRequests(){
+  const proof=await guardianLinkProof("pending");
+  return request("/students/guardian-link-requests/pending",{method:"POST",body:JSON.stringify(proof)});
+ }
+ async function resolveGuardianLinkRequest(requestId,decision){
+  if(!["approve","reject"].includes(decision))throw new Error("تصمیم معتبر نیست.");
+  const proof=await guardianLinkProof("resolve",requestId,decision);
+  return request("/students/guardian-link-requests/resolve",{method:"POST",
+   body:JSON.stringify({...proof,requestId:String(requestId),decision})});
+ }
+ window.TahouriStudentProgressSync={sync,schedule,prepareActivation,getGuardianLinkRequests,resolveGuardianLinkRequest};
  console.log("Tahouri Student Progress Sync v1.0 Ready");
 })();

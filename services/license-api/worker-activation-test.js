@@ -8,7 +8,7 @@ const crypto = require("node:crypto");
 const { DatabaseSync } = require("node:sqlite");
 
 const db = new DatabaseSync(":memory:");
-for (const file of ["migrations/0001_initial_schema.sql", "migrations/0002_admin_login_attempts.sql", "migrations/0003_activation_integrity_indexes.sql", "migrations/0004_student_accounts.sql", "migrations/0005_student_activation_status.sql", "migrations/0006_guardian_accounts_and_otp.sql", "migrations/0007_guardian_sessions.sql", "migrations/0008_guardian_student_invitations.sql", "migrations/0009_guardian_pending_contact_unique.sql", "migrations/0010_student_progress_snapshots.sql", "migrations/0011_student_sync_challenges.sql"]) {
+for (const file of ["migrations/0001_initial_schema.sql", "migrations/0002_admin_login_attempts.sql", "migrations/0003_activation_integrity_indexes.sql", "migrations/0004_student_accounts.sql", "migrations/0005_student_activation_status.sql", "migrations/0006_guardian_accounts_and_otp.sql", "migrations/0007_guardian_sessions.sql", "migrations/0008_guardian_student_invitations.sql", "migrations/0009_guardian_pending_contact_unique.sql", "migrations/0010_student_progress_snapshots.sql", "migrations/0011_student_sync_challenges.sql", "migrations/0012_guardian_in_app_link_requests.sql"]) {
     db.exec(fs.readFileSync(path.join(__dirname, file), "utf8"));
 }
 
@@ -64,7 +64,7 @@ async function request(worker, env, pathName, method, body, origin = "https://as
 
 async function main() {
     const migrations = db.prepare("SELECT MAX(version) AS version FROM schema_migrations").get();
-    assert.equal(Number(migrations.version), 11, "D1 migrations must create the version-11 one-time sync challenge schema.");
+    assert.equal(Number(migrations.version), 12, "D1 migrations must create the version-12 in-app guardian link request schema.");
 
     const pair = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
     const privatePem = pair.privateKey.export({ type: "pkcs8", format: "pem" });
@@ -87,13 +87,14 @@ async function main() {
     const guardianAdminPage = await worker.fetch(new Request("https://api.example.test/admin"), env);
     assert.equal(guardianAdminPage.status, 200, "Admin route must serve the updated management panel.");
     const guardianAdminHtml = await guardianAdminPage.text();
-    assert(guardianAdminHtml.includes('id="guardianInvitations"'), "Served admin page must contain the guardian invitations section.");
-    assert(guardianAdminHtml.includes('data-action="createGuardianInvitation"'), "Served admin page must expose invitation issuance.");
+    assert(guardianAdminHtml.includes('id="guardianInvitations"'), "Served admin page may retain the legacy invitation audit list.");
+    assert(!guardianAdminHtml.includes('data-action="createGuardianInvitation"'), "Served admin page must not expose legacy invitation issuance.");
+    assert(guardianAdminHtml.includes('صدور دعوت‌نامه غیرفعال'), "Served admin page must explain that legacy invitation issuance is disabled.");
     assert(guardianAdminHtml.includes('data-action="loadGuardianInvitations"'), "Served admin page must expose invitation refresh.");
     const guardianAdminScriptResponse = await worker.fetch(new Request("https://api.example.test/admin.js"), env);
     assert.equal(guardianAdminScriptResponse.status, 200, "Admin route must serve the updated JavaScript.");
     const guardianAdminScript = await guardianAdminScriptResponse.text();
-    assert(guardianAdminScript.includes("async function createGuardianInvitation()"), "Admin JavaScript must implement invitation issuance.");
+    assert(!guardianAdminScript.includes("async function createGuardianInvitation()"), "Admin JavaScript must not implement legacy invitation issuance.");
     assert(guardianAdminScript.includes("async function loadGuardianInvitations()"), "Admin JavaScript must implement invitation listing.");
     assert(guardianAdminScript.includes("async function revokeGuardianInvitation(button)"), "Admin JavaScript must implement invitation revocation.");
 
@@ -439,97 +440,89 @@ async function main() {
     await db.prepare("INSERT INTO admin_sessions (session_hash, expires_at, created_at) VALUES (?, ?, ?)").run(
         await sha256(adminSessionToken), Date.now() + 3600000, linkNow
     );
+    // Legacy invitation issuance and acceptance are disabled: only student-device approval may link.
+    const invitationCountBefore = Number(db.prepare("SELECT COUNT(*) AS n FROM guardian_student_invitations").get().n);
     const invitationResponse = await worker.fetch(new Request("https://api.example.test/api/admin/guardians/invitations", {
         method: "POST",
         headers: { cookie: "tahouri_admin_session=" + adminSessionToken, origin: env.ADMIN_ORIGIN,
             "content-type": "application/json" },
         body: JSON.stringify({ studentId: linkedStudentId })
     }), env);
-    assert.equal(invitationResponse.status, 201, "Authenticated admin must be able to issue a student invitation.");
-    const invitationBody = await invitationResponse.json();
-    assert.equal(invitationBody.invitation.studentId, linkedStudentId);
-    assert.match(invitationBody.invitation.token, /^[a-f0-9]{64}$/);
-    assert.equal(Date.parse(invitationBody.invitation.expiresAt) - Date.now() <= 86400000, true);
-    const storedInvitation = db.prepare("SELECT token_hash, consumed_at FROM guardian_student_invitations WHERE invitation_id = ?")
-        .get(invitationBody.invitation.invitationId);
-    assert.equal(storedInvitation.token_hash, await sha256(invitationBody.invitation.token),
-        "Only a digest of the invitation token may be stored.");
-    assert.notEqual(storedInvitation.token_hash, invitationBody.invitation.token);
+    assert.equal(invitationResponse.status, 410,
+        "Authenticated admin must not issue legacy invitations.");
+    assert.equal(Number(db.prepare("SELECT COUNT(*) AS n FROM guardian_student_invitations").get().n),
+        invitationCountBefore, "Rejected legacy issuance must not create an invitation.");
+
+    async function seedLegacyInvitation(invitationId) {
+        const token = crypto.randomBytes(32).toString("hex");
+        await db.prepare("INSERT INTO guardian_student_invitations (invitation_id, student_id, token_hash, created_by, created_at, expires_at) VALUES (?, ?, ?, 'admin-test', ?, ?)")
+            .run(invitationId, linkedStudentId, await sha256(token), linkNow,
+                new Date(Date.now() + 3600000).toISOString());
+        return token;
+    }
+    const revocableLegacyToken = await seedLegacyInvitation("gsi_legacy_revoke_test");
+    const activeLegacyToken = await seedLegacyInvitation("gsi_legacy_accept_test");
 
     const adminInvitationList = await worker.fetch(new Request("https://api.example.test/api/admin/guardians/invitations", {
         headers: { cookie: "tahouri_admin_session=" + adminSessionToken }
     }), env);
     assert.equal(adminInvitationList.status, 200);
     const listedInvitations = await adminInvitationList.json();
-    assert.ok(listedInvitations.invitations.some(item => item.invitationId === invitationBody.invitation.invitationId));
-    assert.equal(JSON.stringify(listedInvitations).includes(invitationBody.invitation.token), false,
+    assert.ok(listedInvitations.invitations.some(item => item.invitationId === "gsi_legacy_revoke_test"));
+    assert.equal(JSON.stringify(listedInvitations).includes(revocableLegacyToken), false,
         "The admin invitation listing must never disclose bearer tokens.");
 
-    const revocableInvitationResponse = await worker.fetch(new Request("https://api.example.test/api/admin/guardians/invitations", {
-        method: "POST",
-        headers: { cookie: "tahouri_admin_session=" + adminSessionToken, origin: env.ADMIN_ORIGIN,
-            "content-type": "application/json" },
-        body: JSON.stringify({ studentId: linkedStudentId })
-    }), env);
-    assert.equal(revocableInvitationResponse.status, 201);
-    const revocableInvitation = (await revocableInvitationResponse.json()).invitation;
     const revokeInvitationResponse = await worker.fetch(new Request("https://api.example.test/api/admin/guardians/invitations/revoke", {
         method: "POST",
         headers: { cookie: "tahouri_admin_session=" + adminSessionToken, origin: env.ADMIN_ORIGIN,
             "content-type": "application/json" },
-        body: JSON.stringify({ invitationId: revocableInvitation.invitationId })
+        body: JSON.stringify({ invitationId: "gsi_legacy_revoke_test" })
     }), env);
-    assert.equal(revokeInvitationResponse.status, 200, "An administrator must be able to revoke an unused invitation.");
+    assert.equal(revokeInvitationResponse.status, 200,
+        "An administrator must retain the ability to revoke an unused legacy invitation.");
+
     const revokedAccept = await worker.fetch(new Request("https://api.example.test/api/guardians/invitations/accept", {
         method: "POST",
         headers: { cookie: "tahouri_guardian_session=" + guardianLinkSessionToken,
             origin: env.APP_ORIGIN, "content-type": "application/json" },
-        body: JSON.stringify({ invitationToken: revocableInvitation.token })
+        body: JSON.stringify({ invitationToken: revocableLegacyToken })
     }), env);
-    assert.equal(revokedAccept.status, 400, "A revoked invitation must not be accepted.");
+    assert.equal(revokedAccept.status, 410, "Legacy invitation acceptance must be disabled even for revoked tokens.");
 
     const adminInvitationWithoutSession = await worker.fetch(new Request("https://api.example.test/api/admin/guardians/invitations", {
         method: "POST", headers: { origin: env.ADMIN_ORIGIN, "content-type": "application/json" },
         body: JSON.stringify({ studentId: linkedStudentId })
     }), env);
     assert.equal(adminInvitationWithoutSession.status, 401,
-        "A guardian invitation must never be issued without an authenticated administrator.");
+        "The admin issuance route must still require an authenticated administrator before rejecting legacy issuance.");
 
     const unauthenticatedAccept = await request(worker, env, "/api/guardians/invitations/accept", "POST", {
-        invitationToken: invitationBody.invitation.token
+        invitationToken: activeLegacyToken
     });
-    assert.equal(unauthenticatedAccept.status, 401,
-        "A student invitation cannot be accepted without a verified guardian session.");
+    assert.equal(unauthenticatedAccept.status, 410,
+        "The legacy invitation acceptance route must be gone.");
 
     const guardianAccept = await worker.fetch(new Request("https://api.example.test/api/guardians/invitations/accept", {
         method: "POST",
         headers: { cookie: "tahouri_guardian_session=" + guardianLinkSessionToken,
             origin: env.APP_ORIGIN, "content-type": "application/json" },
-        body: JSON.stringify({ invitationToken: invitationBody.invitation.token })
+        body: JSON.stringify({ invitationToken: activeLegacyToken })
     }), env);
-    assert.equal(guardianAccept.status, 200, "A verified guardian must be able to accept a valid invitation.");
-    assert.deepEqual(await guardianAccept.json(), { ok: true, linked: true, studentId: linkedStudentId });
-    assert.equal(db.prepare("SELECT status FROM guardian_student_links WHERE guardian_account_id = (SELECT guardian_account_id FROM guardian_sessions WHERE session_hash = ?) AND student_id = ?")
-        .get(await sha256(guardianLinkSessionToken), linkedStudentId).status, "active");
-    assert.ok(db.prepare("SELECT consumed_at FROM guardian_student_invitations WHERE invitation_id = ?")
-        .get(invitationBody.invitation.invitationId).consumed_at);
-
-    const reusedInvitation = await worker.fetch(new Request("https://api.example.test/api/guardians/invitations/accept", {
-        method: "POST",
-        headers: { cookie: "tahouri_guardian_session=" + guardianLinkSessionToken,
-            origin: env.APP_ORIGIN, "content-type": "application/json" },
-        body: JSON.stringify({ invitationToken: invitationBody.invitation.token })
-    }), env);
-    assert.equal(reusedInvitation.status, 400, "A consumed invitation must not be reusable.");
+    assert.equal(guardianAccept.status, 410,
+        "A verified guardian must not activate a link through a legacy invitation.");
+    assert.equal(Number(db.prepare("SELECT COUNT(*) AS n FROM guardian_student_links WHERE student_id = ? AND status = 'active'")
+        .get(linkedStudentId).n), 0,
+        "Legacy invitation attempts must never create an active guardian-student link.");
+    assert.equal(db.prepare("SELECT consumed_at FROM guardian_student_invitations WHERE invitation_id = 'gsi_legacy_accept_test'")
+        .get().consumed_at, null, "A disabled legacy invitation must not be consumed.");
 
     const guardianStudents = await worker.fetch(new Request("https://api.example.test/api/guardians/students", {
         method: "GET", headers: { cookie: "tahouri_guardian_session=" + guardianLinkSessionToken }
     }), env);
     assert.equal(guardianStudents.status, 200);
     const guardianStudentsBody = await guardianStudents.json();
-    assert.equal(guardianStudentsBody.students.length, 1);
-    assert.equal(guardianStudentsBody.students[0].studentId, linkedStudentId);
-    assert.equal(guardianStudentsBody.students[0].fullName, linkedStudentName);
+    assert.deepEqual(guardianStudentsBody.students, [],
+        "A guardian without student approval must have no linked students.");
 
     // A second verified guardian must not see the first guardian's linked students.
     const isolatedGuardianId = "guardian-isolation-test";
@@ -548,35 +541,25 @@ async function main() {
     assert.deepEqual((await isolatedGuardianStudents.json()).students, [],
         "A different verified guardian must not see another guardian's student links.");
 
-    // Two guardians racing to accept one invitation must produce exactly one link and one success.
+    // Concurrent attempts to use a legacy invitation must both fail closed and create no link.
     const raceStudentId = "student-guardian-invitation-race";
     await db.prepare("INSERT INTO student_accounts (student_id, full_name, grade_id, status, activation_status, created_at, updated_at) VALUES (?, ?, 'grade6', 'active', 'inactive', ?, ?)")
         .run(raceStudentId, "دانش‌آموز آزمون رقابت دعوت‌نامه", linkNow, linkNow);
-    const raceInvitationResponse = await worker.fetch(new Request("https://api.example.test/api/admin/guardians/invitations", {
-        method: "POST",
-        headers: { cookie: "tahouri_admin_session=" + adminSessionToken, origin: env.ADMIN_ORIGIN,
-            "content-type": "application/json" },
-        body: JSON.stringify({ studentId: raceStudentId })
-    }), env);
-    assert.equal(raceInvitationResponse.status, 201);
-    const raceInvitation = (await raceInvitationResponse.json()).invitation;
+    const raceLegacyToken = await seedLegacyInvitation("gsi_legacy_race_test");
     const raceAcceptRequests = [guardianLinkSessionToken, isolatedSessionToken].map(sessionToken =>
         worker.fetch(new Request("https://api.example.test/api/guardians/invitations/accept", {
             method: "POST",
             headers: { cookie: "tahouri_guardian_session=" + sessionToken,
                 origin: env.APP_ORIGIN, "content-type": "application/json" },
-            body: JSON.stringify({ invitationToken: raceInvitation.token })
+            body: JSON.stringify({ invitationToken: raceLegacyToken })
         }), env));
     const raceAcceptResponses = await Promise.all(raceAcceptRequests);
-    assert.deepEqual(raceAcceptResponses.map(response => response.status).sort((a, b) => a - b), [200, 400],
-        "Exactly one guardian may win a concurrent invitation acceptance.");
+    assert.deepEqual(raceAcceptResponses.map(response => response.status), [410, 410],
+        "Concurrent legacy invitation attempts must both be rejected.");
     assert.equal(Number(db.prepare("SELECT COUNT(*) AS n FROM guardian_student_links WHERE student_id = ? AND status = 'active'")
-        .get(raceStudentId).n), 1, "A concurrent invitation acceptance must create exactly one active guardian link.");
-    const raceConsumedBy = db.prepare("SELECT consumed_by_guardian_account_id FROM guardian_student_invitations WHERE invitation_id = ?")
-        .get(raceInvitation.invitationId).consumed_by_guardian_account_id;
-    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM guardian_student_links WHERE student_id = ? AND guardian_account_id = ? AND status = 'active'")
-        .get(raceStudentId, raceConsumedBy).n, 1,
-        "The only active link must belong to the guardian who consumed the invitation.");
+        .get(raceStudentId).n), 0, "Legacy invitation races must not create an active link.");
+    assert.equal(db.prepare("SELECT consumed_at FROM guardian_student_invitations WHERE invitation_id = 'gsi_legacy_race_test'")
+        .get().consumed_at, null, "Rejected legacy invitation attempts must not consume the token.");
 
     const expiredToken = "b".repeat(64);
     const expiredInvitationId = "gsi_expired_test";
@@ -589,7 +572,7 @@ async function main() {
             origin: env.APP_ORIGIN, "content-type": "application/json" },
         body: JSON.stringify({ invitationToken: expiredToken })
     }), env);
-    assert.equal(expiredAccept.status, 400, "An expired invitation must not create a guardian-student link.");
+    assert.equal(expiredAccept.status, 410, "The legacy invitation acceptance endpoint must reject expired invitations with the disabled-route response.");
     assert.equal(db.prepare("SELECT consumed_at FROM guardian_student_invitations WHERE invitation_id = ?")
         .get(expiredInvitationId).consumed_at, null);
 
@@ -1307,40 +1290,160 @@ async function main() {
         db.prepare("INSERT INTO student_accounts (student_id, full_name, grade_id, status, created_at, updated_at) VALUES (?, ?, 'grade6', 'active', ?, ?)")
             .run(studentId, fullName, guardianNow, guardianNow);
     }
-    async function seedInvitation(studentId) {
-        const token = crypto.randomBytes(32).toString("hex");
-        db.prepare("INSERT INTO guardian_student_invitations (invitation_id, student_id, token_hash, created_by, created_at, expires_at) VALUES (?, ?, ?, 'admin-test', ?, ?)")
-            .run("synthetic-invitation-" + studentId, studentId, await sha256(token),
-                guardianNow, new Date(Date.now() + 60000).toISOString());
-        return token;
-    }
-    const guardianAInvitation = await seedInvitation(guardianStudentA);
-    const guardianBInvitation = await seedInvitation(guardianStudentB);
-
     const guardianAInitial = await guardianApi("/api/guardians/students", "GET", undefined, guardianAToken);
     const guardianBInitial = await guardianApi("/api/guardians/students", "GET", undefined, guardianBToken);
     assert.deepEqual((await guardianAInitial.json()).students, []);
     assert.deepEqual((await guardianBInitial.json()).students, []);
 
     const guardianAAccept = await guardianApi("/api/guardians/invitations/accept", "POST",
-        { invitationToken: guardianAInvitation }, guardianAToken);
+        { invitationToken: "a".repeat(64) }, guardianAToken);
     const guardianBAccept = await guardianApi("/api/guardians/invitations/accept", "POST",
-        { invitationToken: guardianBInvitation }, guardianBToken);
-    assert.equal(guardianAAccept.status, 200, "Guardian A must accept only its synthetic invitation.");
-    assert.equal(guardianBAccept.status, 200, "Guardian B must accept only its synthetic invitation.");
+        { invitationToken: "b".repeat(64) }, guardianBToken);
+    assert.equal(guardianAAccept.status, 410, "Guardian A cannot link through legacy invitation acceptance.");
+    assert.equal(guardianBAccept.status, 410, "Guardian B cannot link through legacy invitation acceptance.");
 
-    const guardianAStudentsResponse = await guardianApi("/api/guardians/students", "GET", undefined, guardianAToken);
-    const guardianBStudentsResponse = await guardianApi("/api/guardians/students", "GET", undefined, guardianBToken);
-    assert.equal(guardianAStudentsResponse.status, 200);
-    assert.equal(guardianBStudentsResponse.status, 200);
-    const guardianAStudents = (await guardianAStudentsResponse.json()).students;
-    const guardianBStudents = (await guardianBStudentsResponse.json()).students;
-    assert.deepEqual(guardianAStudents.map(student => student.studentId), [guardianStudentA],
-        "Guardian A must never receive Guardian B's linked student.");
-    assert.deepEqual(guardianBStudents.map(student => student.studentId), [guardianStudentB],
-        "Guardian B must never receive Guardian A's linked student.");
+    const guardianAStudentsBeforeApproval = await guardianApi("/api/guardians/students", "GET", undefined, guardianAToken);
+    const guardianBStudentsBeforeApproval = await guardianApi("/api/guardians/students", "GET", undefined, guardianBToken);
+    assert.equal(guardianAStudentsBeforeApproval.status, 200);
+    assert.equal(guardianBStudentsBeforeApproval.status, 200);
+    assert.deepEqual((await guardianAStudentsBeforeApproval.json()).students, [],
+        "Guardian A must have no linked students before student-device approval.");
+    assert.deepEqual((await guardianBStudentsBeforeApproval.json()).students, [],
+        "Guardian B must have no linked students before student-device approval.");
+
+    // Use a dedicated active synthetic student/license; student-1 was intentionally archived earlier.
+    const guardianDeviceStudentId = "guardian-device-flow-student";
+    const guardianDeviceLicenseId = "lic_guardian_device_flow";
+    const guardianDeviceBinding = "guardian-device-flow-installation";
+    const guardianDeviceKeyId = "guardian-device-flow-key";
+    const guardianDeviceNow = new Date().toISOString();
+    const guardianDeviceUntil = new Date(Date.now() + 86400000).toISOString();
+    const guardianDevicePair = crypto.generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+    const guardianDevicePublicJwk = guardianDevicePair.publicKey.export({ format: "jwk" });
+    db.prepare("INSERT INTO student_accounts (student_id, full_name, grade_id, status, activation_status, created_at, updated_at) VALUES (?, ?, 'grade6', 'active', 'active', ?, ?)")
+        .run(guardianDeviceStudentId, "Synthetic Guardian Approval Student", guardianDeviceNow, guardianDeviceNow);
+    const guardianDeviceClaims = {
+        productId: "tahouri-edu", licenseId: guardianDeviceLicenseId,
+        studentId: guardianDeviceStudentId, gradeScope: "grade6",
+        installationBinding: guardianDeviceBinding, deviceKeyId: guardianDeviceKeyId,
+        academicYear: String(year)
+    };
+    const guardianDeviceSigner = crypto.createSign("RSA-SHA256");
+    guardianDeviceSigner.update(JSON.stringify(guardianDeviceClaims));
+    guardianDeviceSigner.end();
+    const guardianDeviceEntitlement = JSON.stringify({
+        claims: guardianDeviceClaims,
+        signature: guardianDeviceSigner.sign(pair.privateKey, "base64")
+    });
+    db.prepare("INSERT INTO licenses (license_id, product_id, student_id, grade_id, academic_year, valid_from, valid_until, installation_binding, status, entitlement_json, device_key_id, device_public_key_jwk, created_at) VALUES (?, 'tahouri-edu', ?, 'grade6', ?, ?, ?, ?, 'active', ?, ?, ?, ?)")
+        .run(guardianDeviceLicenseId, guardianDeviceStudentId, String(year),
+            new Date(Date.now() - 60000).toISOString(), guardianDeviceUntil,
+            guardianDeviceBinding, guardianDeviceEntitlement, guardianDeviceKeyId,
+            JSON.stringify(guardianDevicePublicJwk), guardianDeviceNow);
+    const guardianDeviceSnapshot = JSON.stringify({
+        schemaVersion: 1, generatedAt: guardianDeviceNow,
+        statistics: { overall: { totalActivities: 4, totalScore: 360, averageScore: 90, bestScore: 90, totalCorrect: 36, totalWrong: 4 }, subjects: {}, chapters: {}, activities: {} },
+        dailyLearning: { days: {}, currentStreak: 2, bestStreak: 2, lastCompletedDate: guardianDeviceNow.slice(0, 10) }
+    });
+    db.prepare("INSERT INTO student_progress_snapshots (snapshot_id, student_id, license_id, device_key_id, schema_version, snapshot_date, payload_json, payload_hash, created_at) VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?)")
+        .run("snapshot_guardian_device_flow", guardianDeviceStudentId, guardianDeviceLicenseId,
+            guardianDeviceKeyId, guardianDeviceNow.slice(0, 10), guardianDeviceSnapshot,
+            await sha256(guardianDeviceSnapshot), guardianDeviceNow);
+
+    // Exercise the complete in-memory parent -> student -> signed approval -> report path.
+    const realFlowRequest = await guardianApi("/api/guardians/link-requests", "POST",
+        { studentId: guardianDeviceStudentId }, guardianAToken);
+    assert.equal(realFlowRequest.status, 202, "An authenticated guardian request must be accepted.");
+    const realFlowRequestBody = await realFlowRequest.json();
+    assert.equal(realFlowRequestBody.requestReceived, true);
+
+    async function signedGuardianDeviceRequest(pathName, purpose, requestId = "", decision = "", signatureOverride) {
+        const challengeResponse = await request(worker, env,
+            "/api/students/guardian-link-requests/challenge", "POST",
+            { licenseId: guardianDeviceLicenseId, deviceId: guardianDeviceKeyId });
+        const challengeText = await challengeResponse.clone().text();
+        assert.equal(challengeResponse.status, 200,
+            "The active synthetic student device must receive a one-time proof challenge: " + challengeText);
+        const challenge = JSON.parse(challengeText);
+        const timestamp = Date.now();
+        const signedPayload = { purpose, requestId, decision };
+        const signedText = challenge.nonce + "." + String(timestamp) + "." + canonical(signedPayload);
+        const signature = signatureOverride || crypto.sign("sha256", Buffer.from(signedText), {
+            key: guardianDevicePair.privateKey, dsaEncoding: "ieee-p1363"
+        }).toString("base64");
+        const body = {
+            licenseId: guardianDeviceLicenseId, deviceId: guardianDeviceKeyId,
+            nonce: challenge.nonce, timestamp, signature
+        };
+        if (pathName.endsWith("/resolve")) {
+            body.requestId = requestId;
+            body.decision = decision;
+        }
+        return request(worker, env, pathName, "POST", body);
+    }
+
+    const forgedPending = await signedGuardianDeviceRequest(
+        "/api/students/guardian-link-requests/pending", "pending", "", "",
+        Buffer.alloc(64).toString("base64"));
+    assert.equal(forgedPending.status, 401,
+        "A forged ECDSA proof must not expose pending guardian requests.");
+
+    const pendingForStudent = await signedGuardianDeviceRequest(
+        "/api/students/guardian-link-requests/pending", "pending");
+    assert.equal(pendingForStudent.status, 200);
+    const pendingBody = await pendingForStudent.json();
+    assert.equal(pendingBody.requests.length, 1);
+    assert.equal(pendingBody.requests[0].guardianName, "Guardian Isolation A");
+    const approvedRequestId = pendingBody.requests[0].requestId;
+
+    const approval = await signedGuardianDeviceRequest(
+        "/api/students/guardian-link-requests/resolve", "resolve", approvedRequestId, "approve");
+    assert.equal(approval.status, 200,
+        "A valid student-device ECDSA approval must create the guardian-student link.");
+    const approvalBody = await approval.json();
+    assert.equal(approvalBody.ok, true);
+    const approvedLink = db.prepare(
+        "SELECT status FROM guardian_student_links WHERE guardian_account_id=? AND student_id=?"
+    ).get(db.prepare("SELECT guardian_account_id FROM guardian_sessions WHERE session_hash=?")
+        .get(await sha256(guardianAToken)).guardian_account_id, guardianDeviceStudentId);
+    assert.equal(approvedLink.status, "active");
+
+    const replayedApproval = await request(worker, env,
+        "/api/students/guardian-link-requests/resolve", "POST", {
+            licenseId: guardianDeviceLicenseId, deviceId: guardianDeviceKeyId,
+            nonce: "0".repeat(64), timestamp: Date.now(),
+            signature: Buffer.alloc(64).toString("base64"),
+            requestId: approvedRequestId, decision: "approve"
+        });
+    assert.equal(replayedApproval.status, 409,
+        "A used or unknown proof challenge must not permit replayed student approval.");
+
+    const guardianAStudentsAfterApproval = await guardianApi("/api/guardians/students", "GET", undefined, guardianAToken);
+    const guardianBStudentsAfterApproval = await guardianApi("/api/guardians/students", "GET", undefined, guardianBToken);
+    assert.equal(guardianAStudentsAfterApproval.status, 200);
+    assert.equal(guardianBStudentsAfterApproval.status, 200);
+    const guardianAStudentRows = (await guardianAStudentsAfterApproval.json()).students;
+    assert.equal(guardianAStudentRows.length, 1);
+    assert.equal(guardianAStudentRows[0].studentId, guardianDeviceStudentId);
+    assert.deepEqual((await guardianBStudentsAfterApproval.json()).students, [],
+        "A different guardian must not see a student who approved only Guardian A.");
+
+    const guardianARealReport = await guardianApi(
+        "/api/guardians/students/" + guardianDeviceStudentId + "/report", "GET", undefined, guardianAToken);
+    assert.equal(guardianARealReport.status, 200,
+        "The guardian must gain report access only after the student's valid approval.");
+    const guardianARealReportBody = await guardianARealReport.json();
+    assert.equal(guardianARealReportBody.available, true);
+    assert.equal(guardianARealReportBody.reports[0].report.statistics.overall.totalActivities, 4);
+    const guardianBCrossReport = await guardianApi(
+        "/api/guardians/students/" + guardianDeviceStudentId + "/report", "GET", undefined, guardianBToken);
+    assert.equal(guardianBCrossReport.status, 404,
+        "A guardian without student approval must not read the student's report.");
 
     const guardianAId = db.prepare("SELECT g.guardian_account_id FROM guardian_accounts g JOIN guardian_contacts c ON c.guardian_account_id=g.guardian_account_id WHERE c.normalized_value='+989120007891'").get().guardian_account_id;
+    // Seed an active link only for the isolated report-authorization test.
+    db.prepare("INSERT INTO guardian_student_links (guardian_account_id, student_id, relationship, status, created_at, updated_at) VALUES (?, ?, 'guardian', 'active', ?, ?)")
+        .run(guardianAId, guardianStudentA, guardianNow, guardianNow);
     const reportLicenseId = "lic_guardian_report_synthetic";
     const reportNow = new Date().toISOString();
     db.prepare("INSERT INTO licenses (license_id,product_id,student_id,grade_id,academic_year,valid_from,valid_until,installation_binding,status,entitlement_json,created_at) VALUES (?,'tahouri-edu',?,'grade6',?,?,?,?,'active','{}',?)")

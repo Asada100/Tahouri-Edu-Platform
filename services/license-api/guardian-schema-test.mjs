@@ -75,5 +75,26 @@ assert.throws(() => db.prepare("INSERT INTO guardian_student_links VALUES (?, ?,
 db.prepare("INSERT INTO otp_challenges (challenge_id, guardian_account_id, contact_id, purpose, code_hash, created_at, expires_at) VALUES (?, ?, ?, 'registration', ?, ?, ?)").run("otp-valid", "guardian-a", "contact-a", "keyed-hash-only", now, "2026-11-29T00:02:00.000Z");
 assert.equal(db.prepare("SELECT code_hash FROM otp_challenges WHERE challenge_id='otp-valid'").get().code_hash, "keyed-hash-only");
 
+
+const linkMigration = readFileSync(new URL("./migrations/0012_guardian_in_app_link_requests.sql", import.meta.url), "utf8");
+db.exec(linkMigration);
+for (const name of ["guardian_link_requests", "guardian_link_proof_challenges"]) {
+  assert.ok(tables.includes(name) || db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name=?").get(name),
+    `Missing in-app link table: ${name}`);
+}
+assert.equal(db.prepare("SELECT version FROM schema_migrations WHERE version=12").get()?.version, 12);
+db.prepare("INSERT INTO guardian_link_requests(request_id,guardian_account_id,student_id,status,created_at,expires_at) VALUES(?,? ,?,'pending',?,?)")
+  .run("link-request-one", "guardian-a", "student-existing", now, "2026-11-30T00:00:00.000Z");
+assert.throws(() => db.prepare("INSERT INTO guardian_link_requests(request_id,guardian_account_id,student_id,status,created_at,expires_at) VALUES(?,? ,?,'pending',?,?)")
+  .run("link-request-two", "guardian-a", "student-existing", now, "2026-11-30T00:00:00.000Z"), /UNIQUE constraint failed/,
+  "Only one pending link request per guardian/student pair is allowed.");
+assert.throws(() => db.prepare("UPDATE guardian_link_requests SET status='approved' WHERE request_id='link-request-one'").run(),
+  /CHECK constraint failed/, "Resolved requests must carry a resolution timestamp.");
+db.prepare("UPDATE guardian_link_requests SET status='approved',resolved_at=?,resolved_device_key_id=? WHERE request_id=?")
+  .run(now, "device-proof-01", "link-request-one");
+db.prepare("INSERT INTO guardian_link_proof_challenges(nonce_hash,license_id,student_id,device_key_id,expires_at,created_at) VALUES(?,?,?,?,?,?)")
+  .run("nonce-hash-01", "license-existing", "student-existing", "device-proof-01", "2026-11-30T00:00:00.000Z", now);
+assert.equal(db.prepare("SELECT COUNT(*) AS n FROM guardian_link_proof_challenges WHERE nonce_hash=?").get("nonce-hash-01").n, 1);
+
 db.close();
 console.log("Guardian schema migration tests: PASS");
