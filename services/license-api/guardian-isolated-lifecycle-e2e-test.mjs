@@ -4,8 +4,8 @@ import crypto from "node:crypto";
 const API = "https://tahouri-guardian-e2e-isolated-20261205.asadtahouri1986.workers.dev";
 const STUDENT_ORIGIN = "https://tahouri-student-e2e-isolated-20261205.asadtahouri1986.workers.dev";
 const GUARDIAN_ORIGIN = "https://tahouri-guardian-portal-e2e-20261205.asadtahouri1986.workers.dev";
-const STUDENT_ID = "e2e-guardian-student-20261205";
-const ACTIVATION_CODE = "THR-GRADE6-1405-E2E20261205A7B9C2D";
+const STUDENT_ID = "e2e-guardian-student-20261205-b";
+const ACTIVATION_CODE = "THR-GRADE6-1405-E2EB20261205D4F6A8C1";
 const MOBILE = "09120000001"; // Synthetic number; OTP test mode does not send SMS.
 
 async function call(path, { method = "GET", body, origin, token, expectedStatus } = {}) {
@@ -58,8 +58,8 @@ const activation = await call("/api/licenses/activate", {
     installationId, deviceKeyId: deviceId, devicePublicKeyJwk: publicKeyJwk
   }
 });
-assert.ok(activation.licenseId, "Activation must return a signed license.");
-const licenseId = activation.licenseId;
+assert.ok(activation.entitlement?.claims?.licenseId, "Activation must return a signed entitlement.");
+const licenseId = activation.entitlement.claims.licenseId;
 console.log("PASS: synthetic student license activated through the public activation endpoint.");
 
 const otp = await call("/api/guardians/otp/request", {
