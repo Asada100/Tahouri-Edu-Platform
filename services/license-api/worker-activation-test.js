@@ -764,7 +764,7 @@ async function main() {
     const reissueChallenge = await reissueChallengeResponse.json();
     assert.equal(reissueChallenge.studentId, reissueStudentId);
     assert.equal(db.prepare("SELECT status FROM admin_device_reissues WHERE request_id = ?").get(reissueBody.request.requestId).status, "pending");
-    const timestamp = Date.now();
+    const reissueTimestamp = Date.now();
     const proofPayload = { purpose: "device-reissue", requestId: reissueBody.request.requestId,
         studentId: reissueStudentId, oldLicenseId: reissueLicenseId, deviceKeyId: newDeviceId, installationBinding: newBinding };
     const canonicalReissue = value => value === null || typeof value !== "object" ? JSON.stringify(value) :
