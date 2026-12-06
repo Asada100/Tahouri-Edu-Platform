@@ -445,6 +445,162 @@ function validProgressSnapshot(snapshot) {
   Object.keys(stats.subjects).length<=30&&Object.keys(days.days||{}).length<=400;
 }
 
+
+const DEVICE_REISSUE_PROOF_TTL_MS = 2 * 60 * 1000;
+async function studentDeviceReissueChallenge(request, env, headers) {
+  if (!request.headers.get("Origin") || !allowedOrigin(request, env)) return error("مبدأ درخواست مجاز نیست.", 403, headers);
+  if (String(request.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase() !== "application/json")
+    return error("نوع محتوای درخواست باید application/json باشد.", 415, headers);
+  const body = await bodyJson(request);
+  const code = bounded(body.code, 64, "code").toUpperCase();
+  const deviceKeyId = validIdentifier(body.deviceKeyId, "deviceKeyId");
+  const installationBinding = validIdentifier(body.installationBinding, "installationBinding");
+  const jwk = body.publicKeyJwk;
+  if (!jwk || jwk.kty !== "EC" || jwk.crv !== "P-256" || typeof jwk.x !== "string" ||
+      typeof jwk.y !== "string" || jwk.d || jwk.x.length > 128 || jwk.y.length > 128)
+    return error("کلید عمومی دستگاه جدید معتبر نیست.", 400, headers);
+  try { await crypto.subtle.importKey("jwk", jwk, { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]); }
+  catch { return error("کلید عمومی دستگاه جدید معتبر نیست.", 400, headers); }
+  const now = nowIso(), codeHash = await sha256(code);
+  const row = await env.DB.prepare(`SELECT r.request_id AS requestId, r.student_id AS studentId,
+    r.old_license_id AS oldLicenseId, l.grade_id AS gradeId, l.academic_year AS academicYear,
+    l.installation_binding AS oldBinding, l.device_key_id AS oldDeviceKeyId,
+    l.valid_from AS validFrom, l.valid_until AS validUntil
+    FROM admin_device_reissues r JOIN licenses l ON l.license_id = r.old_license_id
+    JOIN student_accounts s ON s.student_id = r.student_id
+    WHERE r.code_hash = ? AND r.status = 'pending' AND r.expires_at > ? AND l.status = 'active'
+      AND s.status = 'active' AND s.activation_status = 'active' LIMIT 1`)
+    .bind(codeHash, now).first();
+  if (!row || Date.parse(row.validUntil) <= Date.now() || Date.parse(row.validFrom) > Date.now() ||
+      row.oldBinding === installationBinding || (row.oldDeviceKeyId && row.oldDeviceKeyId === deviceKeyId))
+    return error("کد انتقال معتبر نیست یا منقضی شده است.", 409, headers);
+  const nonce = randomHex(32), expiresAt = new Date(Date.now() + DEVICE_REISSUE_PROOF_TTL_MS).toISOString();
+  const updated = await env.DB.prepare(`UPDATE admin_device_reissues
+    SET device_key_id = ?, device_public_key_jwk = ?, installation_binding = ?, proof_nonce_hash = ?
+    WHERE request_id = ? AND code_hash = ? AND status = 'pending' AND expires_at > ?
+      AND EXISTS (SELECT 1 FROM licenses WHERE license_id = ? AND status = 'active')`)
+    .bind(deviceKeyId, JSON.stringify(jwk), installationBinding, await sha256(nonce),
+      row.requestId, codeHash, now, row.oldLicenseId).run();
+  if (Number(updated?.meta?.changes || 0) !== 1)
+    return error("درخواست انتقال هم‌زمان تغییر کرده یا منقضی شده است.", 409, headers);
+  return json({ ok: true, requestId: row.requestId, studentId: row.studentId, oldLicenseId: row.oldLicenseId,
+    gradeId: row.gradeId, academicYear: row.academicYear, deviceKeyId, installationBinding, nonce, expiresAt }, 200, headers);
+}
+async function studentDeviceReissueProof(request, env, headers) {
+  if (!request.headers.get("Origin") || !allowedOrigin(request, env)) return error("مبدأ درخواست مجاز نیست.", 403, headers);
+  if (String(request.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase() !== "application/json")
+    return error("نوع محتوای درخواست باید application/json باشد.", 415, headers);
+  const body = await bodyJson(request), requestId = validIdentifier(body.requestId, "requestId");
+  const nonce = bounded(body.nonce, 128, "nonce"), timestamp = Number(body.timestamp);
+  if (!/^[a-f0-9]{64}$/.test(nonce) || !Number.isFinite(timestamp) ||
+      Math.abs(Date.now() - timestamp) > DEVICE_REISSUE_PROOF_TTL_MS)
+    return error("اثبات دستگاه منقضی یا نامعتبر است.", 400, headers);
+  const now = nowIso(), nonceHash = await sha256(nonce);
+  const row = await env.DB.prepare(`SELECT request_id AS requestId, student_id AS studentId,
+    old_license_id AS oldLicenseId, device_key_id AS deviceKeyId,
+    device_public_key_jwk AS publicKeyJwk, installation_binding AS installationBinding
+    FROM admin_device_reissues WHERE request_id = ? AND status = 'pending'
+      AND expires_at > ? AND proof_nonce_hash = ?`)
+    .bind(requestId, now, nonceHash).first();
+  if (!row || !row.deviceKeyId || !row.publicKeyJwk || !row.installationBinding)
+    return error("چالش انتقال معتبر نیست یا قبلاً استفاده شده است.", 409, headers);
+  const payload = { purpose: "device-reissue", requestId: row.requestId, studentId: row.studentId,
+    oldLicenseId: row.oldLicenseId, deviceKeyId: row.deviceKeyId, installationBinding: row.installationBinding };
+  let signature, key;
+  try {
+    signature = Uint8Array.from(atob(String(body.signature || "")), c => c.charCodeAt(0));
+    key = await crypto.subtle.importKey("jwk", JSON.parse(row.publicKeyJwk),
+      { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
+  } catch { return error("امضای دستگاه معتبر نیست.", 401, headers); }
+  const message = nonce + "." + String(timestamp) + "." + canonicalJson(payload);
+  if (!await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, key, signature, new TextEncoder().encode(message)))
+    return error("امضای دستگاه معتبر نیست.", 401, headers);
+  const updated = await env.DB.prepare(`UPDATE admin_device_reissues SET status = 'proved', proof_verified_at = ?
+    WHERE request_id = ? AND status = 'pending' AND expires_at > ? AND proof_nonce_hash = ?`)
+    .bind(now, requestId, now, nonceHash).run();
+  if (Number(updated?.meta?.changes || 0) !== 1)
+    return error("اثبات دستگاه قبلاً ثبت شده یا درخواست منقضی است.", 409, headers);
+  await env.DB.prepare("INSERT INTO audit_log(event_type,actor,license_id,created_at,metadata_json) VALUES('license.device_reissue.proved',?,?,?,?)")
+    .bind("new-device:" + row.deviceKeyId, row.oldLicenseId, now,
+      JSON.stringify({ requestId, studentId: row.studentId, deviceKeyId: row.deviceKeyId })).run();
+  return json({ ok: true, requestId, status: "proved",
+    message: "دستگاه جدید با موفقیت اثبات شد؛ تأیید نهایی مدیر لازم است." }, 200, headers);
+}
+async function studentDeviceReissueResult(request, env, url, headers) {
+  if (!request.headers.get("Origin") || !allowedOrigin(request, env)) return error("مبدأ درخواست مجاز نیست.", 403, headers);
+  const requestId = bounded(url.searchParams.get("requestId"), 128, "requestId");
+  const deviceKeyId = bounded(url.searchParams.get("deviceKeyId"), 128, "deviceKeyId");
+  const row = await env.DB.prepare(`SELECT r.device_key_id AS deviceKeyId,
+    l.entitlement_json AS entitlementJson FROM admin_device_reissues r
+    JOIN licenses l ON l.license_id = r.replacement_license_id
+    WHERE r.request_id = ? AND r.device_key_id = ? AND r.status = 'completed'
+      AND r.replacement_license_id IS NOT NULL AND l.status = 'active'`)
+    .bind(requestId, deviceKeyId).first();
+  if (!row) return json({ ok: true, ready: false }, 200, headers);
+  let entitlement;
+  try { entitlement = JSON.parse(row.entitlementJson); }
+  catch { return error("مجوز جایگزین قابل خواندن نیست.", 500, headers); }
+  return json({ ok: true, ready: true, entitlement }, 200, headers);
+}
+async function finalizeDeviceReissue(request, env, headers) {
+  const body = await bodyJson(request), requestId = validIdentifier(body.requestId, "requestId"), now = nowIso();
+  const row = await env.DB.prepare(`SELECT r.request_id AS requestId, r.student_id AS studentId,
+    r.old_license_id AS oldLicenseId, r.device_key_id AS deviceKeyId,
+    r.device_public_key_jwk AS publicKeyJwk, r.installation_binding AS installationBinding,
+    l.product_id AS productId, l.grade_id AS gradeId, l.academic_year AS academicYear,
+    l.valid_from AS validFrom, l.valid_until AS validUntil, l.status AS licenseStatus,
+    l.installation_binding AS oldBinding, l.device_key_id AS oldDeviceKeyId,
+    s.status AS studentStatus, s.activation_status AS activationStatus
+    FROM admin_device_reissues r JOIN licenses l ON l.license_id = r.old_license_id
+    JOIN student_accounts s ON s.student_id = r.student_id
+    WHERE r.request_id = ? AND r.status = 'proved' AND r.expires_at > ?`)
+    .bind(requestId, now).first();
+  if (!row || row.productId !== PRODUCT_ID || row.licenseStatus !== "active" ||
+      row.studentStatus !== "active" || row.activationStatus !== "active" ||
+      !row.deviceKeyId || !row.publicKeyJwk || !row.installationBinding ||
+      row.deviceKeyId === row.oldDeviceKeyId || row.installationBinding === row.oldBinding ||
+      !Number.isFinite(Date.parse(row.validFrom)) || Date.parse(row.validFrom) > Date.now() ||
+      !Number.isFinite(Date.parse(row.validUntil)) || Date.parse(row.validUntil) <= Date.now())
+    return error("درخواست اثبات‌شده یا مجوز قبلی دیگر واجد شرایط صدور نیست.", 409, headers);
+  const replacementLicenseId = "lic_" + crypto.randomUUID();
+  const claims = { licenseId: replacementLicenseId, productId: row.productId,
+    academicYear: String(row.academicYear), gradeScope: row.gradeId, studentId: row.studentId,
+    validFrom: row.validFrom, validUntil: row.validUntil, installationBinding: row.installationBinding,
+    entitlementVersion: 1, deviceKeyId: row.deviceKeyId };
+  const entitlement = await signEntitlement(claims, env);
+  const statements = [
+    env.DB.prepare(`INSERT INTO licenses
+      (license_id, code_hash, product_id, student_id, grade_id, academic_year, valid_from, valid_until,
+       installation_binding, device_key_id, device_public_key_jwk, status, entitlement_json, created_at)
+      SELECT ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?
+      WHERE EXISTS (SELECT 1 FROM admin_device_reissues r JOIN licenses old ON old.license_id = r.old_license_id
+        JOIN student_accounts s ON s.student_id = r.student_id
+        WHERE r.request_id = ? AND r.status = 'proved' AND r.expires_at > ?
+          AND old.status = 'active' AND s.status = 'active' AND s.activation_status = 'active')`)
+      .bind(replacementLicenseId, row.productId, row.studentId, row.gradeId, String(row.academicYear),
+        row.validFrom, row.validUntil, row.installationBinding, row.deviceKeyId, row.publicKeyJwk,
+        JSON.stringify(entitlement), now, requestId, now),
+    env.DB.prepare(`UPDATE licenses SET status = 'revoked', revoked_at = ?
+      WHERE license_id = ? AND status = 'active'
+        AND EXISTS (SELECT 1 FROM licenses WHERE license_id = ? AND status = 'active')`)
+      .bind(now, row.oldLicenseId, replacementLicenseId),
+    env.DB.prepare(`UPDATE admin_device_reissues SET status = 'completed', replacement_license_id = ?, completed_at = ?
+      WHERE request_id = ? AND status = 'proved' AND expires_at > ?
+        AND EXISTS (SELECT 1 FROM licenses WHERE license_id = ? AND status = 'active')
+        AND EXISTS (SELECT 1 FROM licenses WHERE license_id = ? AND status = 'revoked')`)
+      .bind(replacementLicenseId, now, requestId, now, replacementLicenseId, row.oldLicenseId),
+    env.DB.prepare(`INSERT INTO audit_log(event_type,actor,license_id,created_at,metadata_json)
+      SELECT 'license.device_reissue.completed','admin',?,?,?
+      WHERE EXISTS (SELECT 1 FROM admin_device_reissues WHERE request_id = ? AND status = 'completed')`)
+      .bind(replacementLicenseId, now, JSON.stringify({ requestId, oldLicenseId: row.oldLicenseId,
+        replacementLicenseId, studentId: row.studentId, deviceKeyId: row.deviceKeyId }), requestId)
+  ];
+  const results = await env.DB.batch(statements);
+  if (results.length !== 4 || results.some(result => Number(result?.meta?.changes || 0) !== 1))
+    return error("صدور و جایگزینی مجوز کامل نشد؛ مجوز قبلی بدون تغییر باقی ماند.", 409, headers);
+  return json({ ok: true, requestId, oldLicenseId: row.oldLicenseId, replacementLicenseId, status: "completed" }, 200, headers);
+}
+
 async function studentDeviceRegister(request,env,headers) {
  if(!request.headers.get("Origin")||!allowedOrigin(request,env))return error("مبدأ درخواست مجاز نیست.",403,headers);
  if(String(request.headers.get("Content-Type")||"").split(";")[0].trim().toLowerCase()!=="application/json")return error("نوع محتوای درخواست باید application/json باشد.",415,headers);
@@ -1250,6 +1406,7 @@ async function adminRoute(request, env, url, headers) {
     }
     return json({ ok: true }, 200, headers);
   }
+  if (path === "/api/admin/licenses/device-reissues/finalize" && request.method === "POST") return await finalizeDeviceReissue(request, env, headers);
   if (path === "/api/admin/licenses/device-reissues" && request.method === "GET") {
     const requests = await listRows(env, `SELECT r.request_id AS requestId, r.student_id AS studentId,
       s.full_name AS studentName, r.old_license_id AS oldLicenseId, r.status,
@@ -1441,6 +1598,9 @@ export default {
       }
       if (url.pathname === "/api/health" && request.method === "GET")
         return await health(env, headers, requestId);
+      if (url.pathname === "/api/students/device-reissues/challenge" && request.method === "POST") return await studentDeviceReissueChallenge(request, env, headers);
+      if (url.pathname === "/api/students/device-reissues/proof" && request.method === "POST") return await studentDeviceReissueProof(request, env, headers);
+      if (url.pathname === "/api/students/device-reissues/result" && request.method === "GET") return await studentDeviceReissueResult(request, env, url, headers);
       if (url.pathname === "/api/students/device/register" && request.method === "POST") return await studentDeviceRegister(request, env, headers);
       if (url.pathname === "/api/students/sync/challenge" && request.method === "POST") return await studentSyncChallenge(request, env, headers);
       if (url.pathname === "/api/students/progress/sync" && request.method === "POST") return await studentProgressSync(request, env, headers);
