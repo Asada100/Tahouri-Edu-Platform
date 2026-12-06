@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>پنل مدیریت طهوری</title>
-<link rel="stylesheet" href="/admin.css?v=20261030-1">
+<link rel="stylesheet" href="/admin.css?v=20261206-2">
 </head>
 <body>
 <main>
@@ -38,14 +38,14 @@
     <div id="students"></div>
   </section>
 
-  <section class="card">
-    <div class="section-head"><h2>دعوت والد برای اتصال به دانش‌آموز</h2><button class="secondary" data-action="loadGuardianInvitations">به‌روزرسانی دعوت‌نامه‌ها</button></div>
-    <p class="muted">برای دانش‌آموز فعال دعوت‌نامه بسازید. توکن فقط یک‌بار نمایش داده می‌شود؛ آن را امن به والد بدهید. اعتبار دعوت‌نامه ۲۴ ساعت است.</p>
+  <section class="card" id="guardianInvitationsCard">
+    <div class="section-head"><h2>دعوت والد برای اتصال به دانش‌آموز</h2><button class="secondary" data-action="loadGuardianInvitations">به‌روزرسانی</button></div>
+    <p class="muted">برای حساب‌های ثبت‌شده با وضعیت فعال، دعوت‌نامه یک‌بارمصرف با اعتبار ۲۴ ساعت صادر می‌شود. وضعیت فعال حساب با فعال‌سازی مجوز دانش‌آموز متفاوت است.</p>
     <div class="form-row">
-      <select id="guardianInviteStudent"><option value="">انتخاب دانش‌آموز فعال</option></select>
-      <button data-action="createGuardianInvitation">ساخت دعوت‌نامه</button>
+      <select id="guardianStudentId"><option value="">انتخاب دانش‌آموز با حساب فعال</option></select>
+      <button disabled title="روش قدیمی غیرفعال است">صدور دعوت‌نامه غیرفعال</button>
     </div>
-    <div id="guardianInviteOutput" class="code-box" hidden></div>
+    <div id="guardianInvitationResult" class="code-box" hidden></div>
     <div id="guardianInvitations"></div>
   </section>
 
@@ -118,6 +118,6 @@
   <section class="card"><div class="section-head"><h2>گزارش عملیات</h2><button class="secondary" data-action="loadAudit">به‌روزرسانی</button></div><div id="audit"></div></section>
 </section>
 </main>
-<script src="/admin.js?v=20261030-1"></script>
+<script src="/admin.js?v=20261206-2"></script>
 </body>
 </html>

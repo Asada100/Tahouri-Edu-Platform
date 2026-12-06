@@ -16,19 +16,43 @@ async function loadAlerts(){try{const d=await api("/api/metrics/alerts"),card=do
 async function loadStudents(){
  const d=await api("/api/admin/students");
  const active=d.students.filter(x=>x.status==="active");
- const guardianSelect=document.getElementById("guardianInviteStudent");
- if(guardianSelect){
-  const previousGuardian=guardianSelect.value;
-  guardianSelect.innerHTML='<option value="">انتخاب دانش‌آموز فعال</option>'+active.map(x=>'<option value="'+e(x.studentId)+'">'+e(x.fullName)+' — '+e(x.gradeId)+' — '+e(x.studentId)+'</option>').join("");
-  if(active.some(x=>x.studentId===previousGuardian))guardianSelect.value=previousGuardian;
- }
  const select=document.getElementById("studentId");
  const previous=select.value;
  select.innerHTML='<option value="">انتخاب دانش‌آموز ثبت‌شده</option>'+active.map(x=>'<option value="'+e(x.studentId)+'" data-grade="'+e(x.gradeId)+'">'+e(x.fullName)+' — '+e(x.gradeId)+' — '+e(x.studentId)+'</option>').join("");
  if(active.some(x=>x.studentId===previous))select.value=previous;
  select.onchange=()=>{const opt=select.selectedOptions[0];if(opt?.dataset.grade)document.getElementById("grade").value=opt.dataset.grade};
+ const guardianSelect=document.getElementById("guardianStudentId");
+ const guardianPrevious=guardianSelect.value;
+ guardianSelect.innerHTML='<option value="">انتخاب دانش‌آموز با حساب فعال</option>'+active.map(x=>'<option value="'+e(x.studentId)+'">'+e(x.fullName)+' — '+e(x.gradeId)+' — '+e(x.studentId)+'</option>').join("");
+ if(active.some(x=>x.studentId===guardianPrevious))guardianSelect.value=guardianPrevious;
  document.getElementById("students").innerHTML=table(["نام دانش‌آموز","شناسهٔ حساب","پایه","وضعیت","تاریخ ثبت"],d.students.map(x=>[x.fullName,x.studentId,x.gradeId,x.status!=="active"?"بایگانی‌شده":(x.activationStatus==="active"?"فعال":"غیرفعال"),x.createdAt]));
 }
+
+async function loadGuardianInvitations(){
+ const d=await api("/api/admin/guardians/invitations");
+ const box=document.getElementById("guardianInvitations");
+ const invitations=Array.isArray(d.invitations)?d.invitations:[];
+ if(!invitations.length){box.innerHTML="<p class='muted'>هنوز دعوت‌نامه‌ای ثبت نشده است.</p>";return}
+ const rows=invitations.map(x=>{
+  const expiry=Date.parse(x.expiresAt||"");
+  const expired=Number.isFinite(expiry)&&expiry<=Date.now();
+  const status=x.consumedAt?"مصرف‌شده":x.revokedAt?"لغوشده":expired?"منقضی":"فعال";
+  const canRevoke=!x.consumedAt&&!x.revokedAt&&!expired&&Number.isFinite(expiry);
+  return "<tr><td>"+e(x.studentName)+"</td><td>"+e(x.studentId)+"</td><td>"+e(x.createdAt)+"</td><td>"+e(x.expiresAt)+"</td><td>"+status+"</td><td>"+(canRevoke?"<button class='danger' data-action='revokeGuardianInvitation' data-invitation-id='"+e(x.invitationId)+"'>لغو دعوت</button>":"—")+"</td></tr>";
+ }).join("");
+ box.innerHTML="<div class='table-wrap'><table><thead><tr><th>دانش‌آموز</th><th>شناسه حساب</th><th>زمان صدور</th><th>پایان اعتبار</th><th>وضعیت</th><th>عملیات</th></tr></thead><tbody>"+rows+"</tbody></table></div>";
+}
+async function revokeGuardianInvitation(button){
+ const invitationId=button&&button.dataset.invitationId;
+ if(!invitationId){alert("شناسه دعوت‌نامه پیدا نشد.");return}
+ if(!confirm("این دعوت‌نامه لغو شود؟ پس از لغو قابل استفاده نخواهد بود."))return;
+ try{
+  await api("/api/admin/guardians/invitations/revoke",{method:"POST",body:JSON.stringify({invitationId})});
+  await loadGuardianInvitations();
+  alert("دعوت‌نامه لغو شد.");
+ }catch(x){alert(x.message)}
+}
+
 async function importStudentsFile(){
  try{
   const input=document.getElementById("studentProfilesFile");
@@ -42,38 +66,6 @@ async function importStudentsFile(){
   alert("ورود فهرست انجام شد. پروفایل جدید: "+result.imported+"، قبلاً ثبت‌شده: "+result.alreadyRegistered+"، مجموع: "+result.total);
  }catch(x){alert(x.message)}
 }
-async function createGuardianInvitation(){
- try{
-  const studentId=document.getElementById("guardianInviteStudent").value;
-  if(!studentId)throw Error("ابتدا دانش‌آموز را انتخاب کنید.");
-  if(!confirm("برای این دانش‌آموز دعوت‌نامه والد با اعتبار ۲۴ ساعت ساخته شود؟"))return;
-  const d=await api("/api/admin/guardians/invitations",{method:"POST",body:JSON.stringify({studentId})});
-  const box=document.getElementById("guardianInviteOutput");
-  box.textContent="دانش‌آموز: "+d.invitation.studentName+" ("+d.invitation.studentId+")\\nتوکن یک‌بارنمایش: "+d.invitation.token+"\\nاعتبار تا: "+d.invitation.expiresAt+"\\nاین توکن را اکنون به والد تحویل دهید؛ بعداً دوباره قابل مشاهده نیست.";
-  box.hidden=false;
-  await loadGuardianInvitations();
- }catch(x){alert(x.message)}
-}
-async function loadGuardianInvitations(){
- const d=await api("/api/admin/guardians/invitations");
- const rows=d.invitations.map(x=>{
-  const expired=Date.parse(x.expiresAt)<=Date.now();
-  const status=x.consumedAt?"مصرف‌شده":x.revokedAt?"لغوشده":expired?"منقضی":"در انتظار پذیرش";
-  const action=!x.consumedAt&&!x.revokedAt&&!expired?"<button class='danger' data-invitation-revoke='"+e(x.invitationId)+"'>لغو دعوت‌نامه</button>":"—";
-  return [x.studentName,x.studentId,x.createdAt,x.expiresAt,status,action];
- });
- document.getElementById("guardianInvitations").innerHTML=rows.length
-  ? "<div class='table-wrap'><table><thead><tr>"+["دانش‌آموز","شناسه","ایجاد","انقضا","وضعیت","عملیات"].map(x=>"<th>"+e(x)+"</th>").join("")+"</tr></thead><tbody>"+rows.map(row=>"<tr>"+row.map((v,i)=>"<td>"+(i===5?v:e(v))+"</td>").join("")+"</tr>").join("")+"</tbody></table></div>"
-  : "<p class='muted'>هنوز دعوت‌نامه‌ای ساخته نشده است.</p>";
-}
-async function revokeGuardianInvitation(invitationId){
- if(!confirm("این دعوت‌نامه لغو شود؟ پس از لغو دیگر قابل پذیرش نیست."))return;
- try{
-  await api("/api/admin/guardians/invitations/revoke",{method:"POST",body:JSON.stringify({invitationId})});
-  await loadGuardianInvitations();
- }catch(x){alert(x.message)}
-}
-
 async function loadCodes(){const d=await api("/api/admin/codes");document.getElementById("codes").innerHTML=table(["کد","شناسه دانش‌آموز","پایه","سال","نوع رزرو","وضعیت","ساخته‌شده","استفاده‌شده","مجوز"],d.codes.map(x=>[x.codePreview,x.studentId||"—",x.gradeId,x.academicYear,x.renewalMode==="repeat"?"تکرار پایه":"پایه سال بعد",x.status,x.createdAt,x.usedAt||"—",x.licenseId||"—"]))}
 async function loadLicenses(){
  const d=await api("/api/admin/licenses");
@@ -150,17 +142,13 @@ async function revokeCode(){try{const code=document.getElementById("revokeCode")
 async function revokeLicense(){try{const licenseId=document.getElementById("licenseIdAction").value.trim();if(!licenseId)throw Error("License ID را وارد کنید.");if(!confirm("این مجوز لغو شود؟"))return;await api("/api/admin/licenses/revoke",{method:"POST",body:JSON.stringify({licenseId})});await loadLicenses();alert("مجوز لغو شد.")}catch(x){alert(x.message)}}
 async function extendLicense(){try{const licenseId=document.getElementById("licenseIdAction").value.trim(),v=document.getElementById("extendUntil").value;if(!licenseId||!v)throw Error("License ID و تاریخ پایان را وارد کنید.");await api("/api/admin/licenses/extend",{method:"POST",body:JSON.stringify({licenseId,validUntil:new Date(v).toISOString()})});await loadLicenses();alert("مجوز تمدید شد.")}catch(x){alert(x.message)}}
 async function searchAll(){try{const q=document.getElementById("searchQ").value.trim();if(!q)throw Error("عبارت جستجو را وارد کنید.");const d=await api("/api/admin/search?q="+encodeURIComponent(q));document.getElementById("searchResults").innerHTML="<h3>مجوزها</h3>"+table(["مجوز","پروفایل","پایه","سال","وضعیت"],d.licenses.map(v=>[v.licenseId,v.studentId,v.gradeId,v.academicYear,v.status]))+"<h3>کدها</h3>"+table(["کد","پایه","سال","وضعیت","مجوز"],d.codes.map(v=>[v.codePreview,v.gradeId,v.academicYear,v.status,v.licenseId||"—"]))}catch(x){alert(x.message)}}
-async function loadAll(){await loadHealth();await Promise.all([loadMetrics(),loadAlerts(),loadStudents(),loadCodes(),loadLicenses(),loadDeviceReissues(),loadPayments(),loadAudit(),loadGuardianInvitations()])}
+async function loadAll(){await loadHealth();await Promise.all([loadMetrics(),loadAlerts(),loadStudents(),loadGuardianInvitations(),loadCodes(),loadLicenses(),loadDeviceReissues(),loadPayments(),loadAudit()])}
 document.addEventListener("click", event => {
   const target = event.target.closest("[data-action]");
   if (!target) return;
   const action = target.dataset.action;
-  const actions = { login, loadAll, logout, revokeAllSessions, searchAll, loadStudents, importStudentsFile, createBulkCodesFromFile, loadCodes, createCodes, revokeCode, loadLicenses, loadDeviceReissues, createDeviceReissue, copyDeviceReissueCode, revokeLicense, loadPayments, loadAudit, createGuardianInvitation, loadGuardianInvitations };
-  if (Object.prototype.hasOwnProperty.call(actions, action)) actions[action]();
-});
-document.addEventListener("click", event => {
- const button=event.target.closest("[data-invitation-revoke]");
- if(button)revokeGuardianInvitation(button.dataset.invitationRevoke);
+  const actions = { login, loadAll, logout, revokeAllSessions, searchAll, loadStudents, loadGuardianInvitations, revokeGuardianInvitation, importStudentsFile, createBulkCodesFromFile, loadCodes, createCodes, revokeCode, loadLicenses, loadDeviceReissues, createDeviceReissue, copyDeviceReissueCode, revokeLicense, loadPayments, loadAudit };
+  if (Object.prototype.hasOwnProperty.call(actions, action)) actions[action](target);
 });
 document.addEventListener("keydown", event => {
   if (event.key === "Enter" && event.target.dataset.enterAction === "searchAll") searchAll();
