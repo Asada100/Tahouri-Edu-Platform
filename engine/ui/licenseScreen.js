@@ -1204,6 +1204,17 @@
                         </button>
 
 
+
+                        <div class="tahouri-license-route">
+                            <div class="tahouri-license-route-title">🔁 انتقال مجوز به این دستگاه</div>
+                            <div class="tahouri-license-route-text">کد یک‌بارمصرفی را که مدیر برای این دانش‌آموز ساخته است وارد کنید. پس از اثبات دستگاه، مدیر باید صدور مجوز جایگزین را تأیید کند.</div>
+                            <label class="tahouri-license-label" for="tahouriDeviceReissueCode">کد انتقال</label>
+                            <input id="tahouriDeviceReissueCode" class="tahouri-license-input" type="text" inputmode="text" autocomplete="off" maxlength="28" placeholder="THR-...">
+                            <button id="tahouriDeviceReissueStart" type="button" class="tahouri-license-button">اثبات این دستگاه با کد انتقال</button>
+                            <button id="tahouriDeviceReissueFinish" type="button" class="tahouri-license-button secondary">بررسی صدور نهایی مجوز</button>
+                            <div id="tahouriDeviceReissueStatus" class="tahouri-license-status inactive" role="status" aria-live="polite">پس از دریافت کد انتقال، این دستگاه را ثبت کنید.</div>
+                        </div>
+
                         <button
                             id="tahouriLicenseBackButton"
                             type="button"
@@ -1244,7 +1255,53 @@
     // Main List Events
     // =========================================================
 
+
+    async function startDeviceReissueFromScreen() {
+        const codeInput = document.getElementById("tahouriDeviceReissueCode");
+        const status = document.getElementById("tahouriDeviceReissueStatus");
+        const button = document.getElementById("tahouriDeviceReissueStart");
+        if (!window.TahouriStudentProgressSync?.startDeviceReissue) {
+            status.textContent = "قابلیت انتقال مجوز در این نسخه از برنامه آماده نیست.";
+            return;
+        }
+        button.disabled = true;
+        status.textContent = "در حال ایجاد و امضای چالش امنیتی دستگاه...";
+        try {
+            const result = await window.TahouriStudentProgressSync.startDeviceReissue(codeInput.value);
+            codeInput.value = "";
+            status.textContent = result.message + " پس از تأیید مدیر، دکمه بررسی صدور نهایی را بزنید.";
+        } catch (error) {
+            status.textContent = error.message || "اثبات دستگاه انجام نشد.";
+        } finally { button.disabled = false; }
+    }
+    async function finishDeviceReissueFromScreen() {
+        const status = document.getElementById("tahouriDeviceReissueStatus");
+        const button = document.getElementById("tahouriDeviceReissueFinish");
+        if (!window.TahouriStudentProgressSync?.completeDeviceReissue) {
+            status.textContent = "قابلیت دریافت مجوز جایگزین در این نسخه آماده نیست.";
+            return;
+        }
+        button.disabled = true;
+        status.textContent = "در حال بررسی صدور مجوز جایگزین...";
+        try {
+            const result = await window.TahouriStudentProgressSync.completeDeviceReissue();
+            status.textContent = result.message;
+            if (result.ready) {
+                status.className = "tahouri-license-status active";
+                setTimeout(function(){ renderList(); }, 1200);
+            }
+        } catch (error) {
+            status.textContent = error.message || "دریافت مجوز جایگزین انجام نشد.";
+        } finally { button.disabled = false; }
+    }
+
     function bindListEvents() {
+        
+        const reissueStart = document.getElementById("tahouriDeviceReissueStart");
+        if (reissueStart) reissueStart.addEventListener("click", startDeviceReissueFromScreen);
+        const reissueFinish = document.getElementById("tahouriDeviceReissueFinish");
+        if (reissueFinish) reissueFinish.addEventListener("click", finishDeviceReissueFromScreen);
+
 
         const profileSelect =
             document.getElementById(

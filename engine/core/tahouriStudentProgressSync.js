@@ -71,6 +71,68 @@
    deviceId:d.deviceId,licenseId:who.licenseId,nonce:challenge.nonce,timestamp,signature:base64(signature),snapshot:data
   })});
  }
+
+ async function reissueRequest(path,options){
+  const base=String(window.TahouriServiceConfig?.apiBaseUrl||"").replace(/\/$/,"");
+  if(!base)throw new Error("نشانی سرویس انتقال مجوز تنظیم نشده است.");
+  if(window.TahouriServiceConfig?.mode==="production"&&!/^https:\/\//i.test(base))
+   throw new Error("ارتباط انتقال مجوز در محیط اصلی باید امن باشد.");
+  const response=await fetch(base+path,{...(options||{}),cache:"no-store",credentials:"omit",
+   headers:{"Content-Type":"application/json",...((options&&options.headers)||{})}});
+  const body=await response.json().catch(()=>({}));
+  if(!response.ok)throw new Error(body.message||"عملیات انتقال مجوز انجام نشد.");
+  return body;
+ }
+ async function startDeviceReissue(code){
+  const profile=window.ProfileManager?.get?.(),studentId=String(profile?.studentId||"");
+  if(!studentId)throw new Error("ابتدا پروفایل دانش‌آموز را در این دستگاه وارد کنید.");
+  const normalized=String(code||"").trim().toUpperCase();
+  if(!/^THR-[A-F0-9]{24}$/.test(normalized))throw new Error("کد انتقال معتبر نیست.");
+  if(!window.crypto?.subtle||!window.indexedDB)throw new Error("این مرورگر از ذخیره امن کلید دستگاه پشتیبانی نمی‌کند.");
+  const d=await device(studentId),installationBinding=crypto.randomUUID();
+  const challenge=await reissueRequest("/students/device-reissues/challenge",{method:"POST",
+   body:JSON.stringify({code:normalized,deviceKeyId:d.deviceId,publicKeyJwk:d.publicKey,installationBinding})});
+  if(challenge.studentId!==studentId)throw new Error("این کد برای پروفایل انتخاب‌شده صادر نشده است.");
+  const timestamp=Date.now();
+  const payload={purpose:"device-reissue",requestId:challenge.requestId,studentId,
+   oldLicenseId:challenge.oldLicenseId,deviceKeyId:d.deviceId,installationBinding};
+  const message=challenge.nonce+"."+String(timestamp)+"."+canonical(payload);
+  const signature=await crypto.subtle.sign({name:"ECDSA",hash:"SHA-256"},d.keyPair.privateKey,new TextEncoder().encode(message));
+  const proof=await reissueRequest("/students/device-reissues/proof",{method:"POST",
+   body:JSON.stringify({requestId:challenge.requestId,nonce:challenge.nonce,timestamp,signature:base64(signature)})});
+  d.installationBinding=installationBinding;
+  d.pendingReissue={requestId:challenge.requestId,oldLicenseId:challenge.oldLicenseId,installationBinding,createdAt:new Date().toISOString()};
+  await save(d,studentId);
+  return {ok:true,requestId:challenge.requestId,status:proof.status,message:proof.message};
+ }
+ async function completeDeviceReissue(){
+  const profile=window.ProfileManager?.get?.(),studentId=String(profile?.studentId||"");
+  if(!studentId)throw new Error("پروفایل دانش‌آموز در دسترس نیست.");
+  const d=await device(studentId),pending=d.pendingReissue;
+  if(!pending?.requestId)throw new Error("در این دستگاه درخواست انتقال اثبات‌شده‌ای پیدا نشد.");
+  const result=await reissueRequest("/students/device-reissues/result?requestId="+encodeURIComponent(pending.requestId)+"&deviceKeyId="+encodeURIComponent(d.deviceId),{method:"GET"});
+  if(!result.ready)return {ok:true,ready:false,message:"هنوز مدیر مجوز جایگزین را صادر نکرده است."};
+  const envelope=result.entitlement,claims=envelope?.claims;
+  const verified=await window.TahouriEntitlementVerifier?.verifyEnvelope?.(envelope);
+  if(!verified?.valid||claims?.studentId!==studentId||
+    claims?.gradeScope!==String(profile.grade||profile.gradeId||"")||
+    claims?.deviceKeyId!==d.deviceId||claims?.installationBinding!==pending.installationBinding||
+    claims?.licenseId===pending.oldLicenseId)
+   throw new Error("مجوز جایگزین از نظر امضا یا اتصال به دستگاه معتبر نیست.");
+  const store=window.TahouriEntitlementStore;
+  if(!store)throw new Error("ذخیره‌ساز مجوز در دسترس نیست.");
+  const all=store.readAll(),hasOld=all.some(item=>item?.claims?.licenseId===pending.oldLicenseId);
+  const stored=hasOld?store.replace(pending.oldLicenseId,envelope):
+   store.writeAll([envelope,...all.filter(item=>item?.claims?.studentId!==studentId)]);
+  if(!stored)throw new Error("ذخیره اتمیک مجوز جایگزین انجام نشد.");
+  localStorage.setItem("Tahouri_Installation_Id_v1",pending.installationBinding);
+  const initialized=await window.LicenseManager?.initializeRemoteEntitlement?.();
+  if(!initialized)throw new Error("مجوز ذخیره شد، اما فعال‌سازی آن در پروفایل جاری تأیید نشد.");
+  d.pendingReissue=null;
+  await save(d,studentId);
+  return {ok:true,ready:true,licenseId:claims.licenseId,message:"مجوز جایگزین با موفقیت روی این دستگاه فعال شد."};
+ }
+
  let timer=null;
  function schedule(){
   if(timer)clearTimeout(timer);
@@ -104,6 +166,6 @@
   return request("/students/guardian-link-requests/resolve",{method:"POST",
    body:JSON.stringify({...proof,requestId:String(requestId),decision})});
  }
- window.TahouriStudentProgressSync={sync,schedule,prepareActivation,getGuardianLinkRequests,resolveGuardianLinkRequest};
+ window.TahouriStudentProgressSync={sync,schedule,prepareActivation,startDeviceReissue,completeDeviceReissue,getGuardianLinkRequests,resolveGuardianLinkRequest};
  console.log("Tahouri Student Progress Sync v1.0 Ready");
 })();
