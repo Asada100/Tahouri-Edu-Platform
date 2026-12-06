@@ -8,7 +8,7 @@ const crypto = require("node:crypto");
 const { DatabaseSync } = require("node:sqlite");
 
 const db = new DatabaseSync(":memory:");
-for (const file of ["migrations/0001_initial_schema.sql", "migrations/0002_admin_login_attempts.sql", "migrations/0003_activation_integrity_indexes.sql", "migrations/0004_student_accounts.sql", "migrations/0005_student_activation_status.sql", "migrations/0006_guardian_accounts_and_otp.sql", "migrations/0007_guardian_sessions.sql", "migrations/0008_guardian_student_invitations.sql", "migrations/0009_guardian_pending_contact_unique.sql", "migrations/0010_student_progress_snapshots.sql", "migrations/0011_student_sync_challenges.sql", "migrations/0012_guardian_in_app_link_requests.sql"]) {
+for (const file of ["migrations/0001_initial_schema.sql", "migrations/0002_admin_login_attempts.sql", "migrations/0003_activation_integrity_indexes.sql", "migrations/0004_student_accounts.sql", "migrations/0005_student_activation_status.sql", "migrations/0006_guardian_accounts_and_otp.sql", "migrations/0007_guardian_sessions.sql", "migrations/0008_guardian_student_invitations.sql", "migrations/0009_guardian_pending_contact_unique.sql", "migrations/0010_student_progress_snapshots.sql", "migrations/0011_student_sync_challenges.sql", "migrations/0012_guardian_in_app_link_requests.sql", "migrations/0013_admin_device_reissues.sql"]) {
     db.exec(fs.readFileSync(path.join(__dirname, file), "utf8"));
 }
 
@@ -64,7 +64,13 @@ async function request(worker, env, pathName, method, body, origin = "https://as
 
 async function main() {
     const migrations = db.prepare("SELECT MAX(version) AS version FROM schema_migrations").get();
-    assert.equal(Number(migrations.version), 12, "D1 migrations must create the version-12 in-app guardian link request schema.");
+    assert.equal(Number(migrations.version), 13, "D1 migrations must create the version-13 administrator-authorized device reissue schema.");
+    const reissueColumns = db.prepare("PRAGMA table_info(admin_device_reissues)").all().map(row => row.name);
+    for (const column of ["request_id", "code_hash", "student_id", "old_license_id", "status", "expires_at", "device_key_id", "device_public_key_jwk", "installation_binding", "proof_nonce_hash", "replacement_license_id", "completed_at"]) {
+        assert(reissueColumns.includes(column), "Device reissue schema is missing " + column + ".");
+    }
+    assert(db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='admin_device_reissues'").get().sql.includes("proved"),
+        "Device reissue states must include the proof-verified stage.");
 
     const pair = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
     const privatePem = pair.privateKey.export({ type: "pkcs8", format: "pem" });
