@@ -775,12 +775,12 @@ async function main() {
     const validSignature = Buffer.from(await crypto.webcrypto.subtle.sign(
         { name: "ECDSA", hash: "SHA-256" }, newDevicePair.privateKey, new TextEncoder().encode(proofMessage))).toString("base64");
     const invalidProof = await request(worker, env, "/api/students/device-reissues/proof", "POST", {
-        requestId: reissueBody.request.requestId, nonce: reissueChallenge.nonce, reissueTimestamp, signature: "AA=="
+        requestId: reissueBody.request.requestId, nonce: reissueChallenge.nonce, timestamp: reissueTimestamp, signature: "AA=="
     });
     assert.equal(invalidProof.status, 401, "An invalid device signature must not prove ownership.");
     assert.equal(db.prepare("SELECT status FROM admin_device_reissues WHERE request_id = ?").get(reissueBody.request.requestId).status, "pending");
     const validProof = await request(worker, env, "/api/students/device-reissues/proof", "POST", {
-        requestId: reissueBody.request.requestId, nonce: reissueChallenge.nonce, reissueTimestamp, signature: validSignature
+        requestId: reissueBody.request.requestId, nonce: reissueChallenge.nonce, timestamp: reissueTimestamp, signature: validSignature
     });
     assert.equal(validProof.status, 200, "The new device must prove possession of its non-exportable private key.");
     assert.equal((await validProof.json()).status, "proved");
@@ -788,7 +788,7 @@ async function main() {
     assert.equal(db.prepare("SELECT status FROM licenses WHERE license_id = ?").get(reissueLicenseId).status, "active",
         "Proof alone must not revoke the old license.");
     const replayProof = await request(worker, env, "/api/students/device-reissues/proof", "POST", {
-        requestId: reissueBody.request.requestId, nonce: reissueChallenge.nonce, reissueTimestamp, signature: validSignature
+        requestId: reissueBody.request.requestId, nonce: reissueChallenge.nonce, timestamp: reissueTimestamp, signature: validSignature
     });
     assert.equal(replayProof.status, 409, "A device proof challenge must be one-time.");
     const unauthorizedFinalize = await worker.fetch(new Request("https://api.example.test/api/admin/licenses/device-reissues/finalize", {
