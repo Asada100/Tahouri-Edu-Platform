@@ -16,7 +16,8 @@ for (const name of [
   "0009_guardian_pending_contact_unique.sql",
   "0010_student_progress_snapshots.sql",
   "0011_student_sync_challenges.sql",
-  "0012_guardian_in_app_link_requests.sql"
+  "0012_guardian_in_app_link_requests.sql",
+  "0013_admin_device_reissues.sql"
 ]) db.exec(await readFile(new URL("./migrations/" + name, import.meta.url), "utf8"));
 
 class TestD1Statement {
