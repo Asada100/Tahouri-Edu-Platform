@@ -757,11 +757,11 @@ async function main() {
     const newDeviceJwk = await crypto.webcrypto.subtle.exportKey("jwk", newDevicePair.publicKey);
     const newDeviceId = "new-device-key-" + crypto.randomUUID();
     const newBinding = "new-installation-" + crypto.randomUUID();
-    const challengeResponse = await request(worker, env, "/api/students/device-reissues/challenge", "POST", {
+    const reissueChallengeResponse = await request(worker, env, "/api/students/device-reissues/challenge", "POST", {
         code: reissueBody.request.code, deviceKeyId: newDeviceId, publicKeyJwk: newDeviceJwk, installationBinding: newBinding
     });
-    assert.equal(challengeResponse.status, 200, "A valid handoff code and new device public key must receive a proof challenge.");
-    const reissueChallenge = await challengeResponse.json();
+    assert.equal(reissueChallengeResponse.status, 200, "A valid handoff code and new device public key must receive a proof challenge.");
+    const reissueChallenge = await reissueChallengeResponse.json();
     assert.equal(reissueChallenge.studentId, reissueStudentId);
     assert.equal(db.prepare("SELECT status FROM admin_device_reissues WHERE request_id = ?").get(reissueBody.request.requestId).status, "pending");
     const timestamp = Date.now();
