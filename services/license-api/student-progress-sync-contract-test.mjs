@@ -53,4 +53,4 @@ assert.match(approvalClient, /تأیید اتصال/);
 
 assert.match(worker, /env\.STUDENT_PREVIEW_ORIGIN/, "Student Preview host must be an explicit allowed CORS origin.");
 
-assert.match(worker, /schemaVersion >= 12/, "Preview health must fail closed until guardian link schema v12 is present.");
+assert.match(worker, /schemaVersion >= 13/, "Preview health must fail closed until admin device reissue schema v13 is present.");
