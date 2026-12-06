@@ -1250,6 +1250,75 @@ async function adminRoute(request, env, url, headers) {
     }
     return json({ ok: true }, 200, headers);
   }
+  if (path === "/api/admin/licenses/device-reissues" && request.method === "GET") {
+    const requests = await listRows(env, `SELECT r.request_id AS requestId, r.student_id AS studentId,
+      s.full_name AS studentName, r.old_license_id AS oldLicenseId, r.status,
+      r.created_at AS createdAt, r.expires_at AS expiresAt,
+      r.device_key_id AS deviceKeyId, r.proof_verified_at AS proofVerifiedAt,
+      r.replacement_license_id AS replacementLicenseId, r.completed_at AS completedAt
+      FROM admin_device_reissues r JOIN student_accounts s ON s.student_id = r.student_id
+      ORDER BY r.created_at DESC LIMIT 100`);
+    return json({ ok: true, requests }, 200, headers);
+  }
+  if (path === "/api/admin/licenses/device-reissues" && request.method === "POST") {
+    const body = await bodyJson(request);
+    const oldLicenseId = validIdentifier(body.oldLicenseId, "oldLicenseId");
+    const now = Date.now();
+    const nowText = new Date(now).toISOString();
+    const oldLicense = await env.DB.prepare(`SELECT l.license_id AS licenseId, l.product_id AS productId,
+      l.student_id AS studentId, l.grade_id AS gradeId, l.academic_year AS academicYear,
+      l.valid_from AS validFrom, l.valid_until AS validUntil, l.status,
+      s.status AS studentStatus, s.activation_status AS activationStatus
+      FROM licenses l JOIN student_accounts s ON s.student_id = l.student_id
+      WHERE l.license_id = ?`).bind(oldLicenseId).first();
+    if (!oldLicense || oldLicense.productId !== PRODUCT_ID ||
+        oldLicense.status !== "active" || oldLicense.studentStatus !== "active" ||
+        oldLicense.activationStatus !== "active" ||
+        !Number.isFinite(Date.parse(oldLicense.validFrom)) || Date.parse(oldLicense.validFrom) > now ||
+        !Number.isFinite(Date.parse(oldLicense.validUntil)) || Date.parse(oldLicense.validUntil) <= now) {
+      return error("مجوز فعال و معتبر برای دانش‌آموز فعال پیدا نشد.", 409, headers);
+    }
+    await env.DB.prepare(`UPDATE admin_device_reissues SET status = 'expired'
+      WHERE old_license_id = ? AND status IN ('pending','proved') AND expires_at <= ?`)
+      .bind(oldLicenseId, nowText).run();
+    const pending = await env.DB.prepare(`SELECT request_id FROM admin_device_reissues
+      WHERE old_license_id = ? AND status IN ('pending','proved') AND expires_at > ? LIMIT 1`)
+      .bind(oldLicenseId, nowText).first();
+    if (pending) return error("برای این مجوز درخواست انتقال باز وجود دارد.", 409, headers);
+
+    const requestId = "dvr_" + randomHex(16);
+    const code = "THR-" + randomHex(12).toUpperCase();
+    const codeHash = await sha256(code);
+    const expiresAt = new Date(now + 10 * 60 * 1000).toISOString();
+    const statements = [
+      env.DB.prepare(`INSERT INTO admin_device_reissues
+        (request_id, code_hash, student_id, old_license_id, status, created_at, expires_at)
+        SELECT ?, ?, ?, ?, 'pending', ?, ?
+        WHERE EXISTS (SELECT 1 FROM licenses l JOIN student_accounts s ON s.student_id = l.student_id
+          WHERE l.license_id = ? AND l.student_id = ? AND l.status = 'active'
+            AND l.product_id = ? AND s.status = 'active' AND s.activation_status = 'active'
+            AND l.valid_from <= ? AND l.valid_until > ?)
+          AND NOT EXISTS (SELECT 1 FROM admin_device_reissues
+            WHERE old_license_id = ? AND status IN ('pending','proved') AND expires_at > ?)`)
+        .bind(requestId, codeHash, oldLicense.studentId, oldLicenseId, nowText, expiresAt,
+          oldLicenseId, oldLicense.studentId, PRODUCT_ID, nowText, nowText, oldLicenseId, nowText),
+      env.DB.prepare(`INSERT INTO audit_log
+        (event_type, actor, license_id, code_hash, created_at, metadata_json)
+        SELECT 'license.device_reissue.requested', 'admin', ?, ?, ?, ?
+        WHERE EXISTS (SELECT 1 FROM admin_device_reissues WHERE request_id = ?)`)
+        .bind(oldLicenseId, codeHash, nowText,
+          JSON.stringify({ requestId, studentId: oldLicense.studentId, expiresAt }), requestId)
+    ];
+    const results = await env.DB.batch(statements);
+    if (Number(results?.[0]?.meta?.changes || 0) !== 1 ||
+        Number(results?.[1]?.meta?.changes || 0) !== 1) {
+      return error("درخواست انتقال ایجاد نشد؛ وضعیت مجوز را دوباره بررسی کنید.", 409, headers);
+    }
+    return json({ ok: true, request: {
+      requestId, studentId: oldLicense.studentId, studentName: oldLicense.fullName || null,
+      oldLicenseId, code, status: "pending", createdAt: nowText, expiresAt
+    } }, 201, headers);
+  }
   if (path === "/api/admin/licenses" && request.method === "GET") {
     const licenses = await listRows(env, `SELECT license_id AS licenseId, product_id AS productId,
       student_id AS studentId, grade_id AS gradeId, academic_year AS academicYear,

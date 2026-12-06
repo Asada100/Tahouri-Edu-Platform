@@ -695,6 +695,58 @@ async function main() {
     const adminCookie = String(adminLogin.headers.get("set-cookie") || "").split(";")[0];
     assert.match(adminCookie, /^tahouri_admin_session=/);
 
+    // Administrator-only device reissue request creation. No old license is revoked here.
+    const reissueStudentId = "student-device-reissue-api";
+    const reissueLicenseId = "lic-device-reissue-api";
+    const reissueNow = new Date().toISOString();
+    db.prepare("INSERT INTO student_accounts (student_id, full_name, grade_id, status, activation_status, created_at, updated_at) VALUES (?, ?, 'grade6', 'active', 'active', ?, ?)")
+        .run(reissueStudentId, "دانش‌آموز آزمون انتقال دستگاه", reissueNow, reissueNow);
+    db.prepare("INSERT INTO licenses (license_id, product_id, student_id, grade_id, academic_year, valid_from, valid_until, installation_binding, status, entitlement_json, created_at) VALUES (?, 'tahouri-edu', ?, 'grade6', ?, ?, ?, ?, 'active', '{}', ?)")
+        .run(reissueLicenseId, reissueStudentId, String(currentIranianYear()),
+            new Date(Date.now() - 60000).toISOString(), new Date(Date.now() + 86400000).toISOString(),
+            "old-device-binding", reissueNow);
+    const reissueUnauthenticated = await worker.fetch(new Request("https://api.example.test/api/admin/licenses/device-reissues", {
+        method: "POST", headers: { origin: env.ADMIN_ORIGIN, "content-type": "application/json" },
+        body: JSON.stringify({ oldLicenseId: reissueLicenseId })
+    }), env);
+    assert.equal(reissueUnauthenticated.status, 401, "Device reissue requests must require an authenticated administrator.");
+    const reissueCreated = await worker.fetch(new Request("https://api.example.test/api/admin/licenses/device-reissues", {
+        method: "POST", headers: { origin: env.ADMIN_ORIGIN, "content-type": "application/json", cookie: adminCookie },
+        body: JSON.stringify({ oldLicenseId: reissueLicenseId })
+    }), env);
+    assert.equal(reissueCreated.status, 201, "An authenticated administrator must be able to create a device handoff request.");
+    const reissueBody = await reissueCreated.json();
+    assert.match(reissueBody.request.code, /^THR-[A-F0-9]{24}$/, "Handoff code must contain 96 bits of cryptographic randomness.");
+    assert.equal(reissueBody.request.studentId, reissueStudentId);
+    assert.equal(Date.parse(reissueBody.request.expiresAt) - Date.parse(reissueBody.request.createdAt), 600000,
+        "Handoff code must expire after ten minutes.");
+    const storedReissue = db.prepare("SELECT * FROM admin_device_reissues WHERE request_id = ?")
+        .get(reissueBody.request.requestId);
+    assert.equal(storedReissue.code_hash, await sha256(reissueBody.request.code));
+    assert(!JSON.stringify(storedReissue).includes(reissueBody.request.code),
+        "The plaintext handoff code must never be stored in D1.");
+    assert.equal(storedReissue.status, "pending");
+    assert.equal(db.prepare("SELECT status FROM licenses WHERE license_id = ?").get(reissueLicenseId).status, "active",
+        "Creating a handoff request must not revoke or mutate the old license.");
+    const duplicateReissue = await worker.fetch(new Request("https://api.example.test/api/admin/licenses/device-reissues", {
+        method: "POST", headers: { origin: env.ADMIN_ORIGIN, "content-type": "application/json", cookie: adminCookie },
+        body: JSON.stringify({ oldLicenseId: reissueLicenseId })
+    }), env);
+    assert.equal(duplicateReissue.status, 409, "A second live handoff for the same license must be rejected.");
+    const reissueList = await worker.fetch(new Request("https://api.example.test/api/admin/licenses/device-reissues", {
+        headers: { cookie: adminCookie }
+    }), env);
+    assert.equal(reissueList.status, 200);
+    const listedReissues = await reissueList.json();
+    assert.equal(listedReissues.requests.length, 1);
+    assert(!JSON.stringify(listedReissues).includes(reissueBody.request.code),
+        "The handoff code must not be returned again by the list endpoint.");
+    const invalidReissue = await worker.fetch(new Request("https://api.example.test/api/admin/licenses/device-reissues", {
+        method: "POST", headers: { origin: env.ADMIN_ORIGIN, "content-type": "application/json", cookie: adminCookie },
+        body: JSON.stringify({ oldLicenseId: "license-does-not-exist" })
+    }), env);
+    assert.equal(invalidReissue.status, 409, "Unknown or ineligible licenses must not create handoff requests.");
+
     // CSRF regression: a valid admin session must not authorize cross-origin mutations.
     const codeCountBeforeCsrf = Number(db.prepare("SELECT COUNT(*) AS count FROM activation_codes").get().count);
     const csrfBody = JSON.stringify({ gradeId: "grade6", academicYear: String(currentIranianYear()), count: 1 });

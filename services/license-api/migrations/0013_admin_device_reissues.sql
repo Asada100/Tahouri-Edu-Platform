@@ -33,3 +33,8 @@ CREATE INDEX idx_admin_device_reissues_old_license
 INSERT INTO schema_migrations(version,applied_at)
 VALUES(13,strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 ON CONFLICT(version) DO NOTHING;
+
+-- Only one live handoff may exist for a license at a time.
+CREATE UNIQUE INDEX idx_admin_device_reissues_one_live_per_license
+  ON admin_device_reissues(old_license_id)
+  WHERE status IN ('pending','proved');
