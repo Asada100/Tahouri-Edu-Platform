@@ -767,10 +767,10 @@ async function main() {
     const timestamp = Date.now();
     const proofPayload = { purpose: "device-reissue", requestId: reissueBody.request.requestId,
         studentId: reissueStudentId, oldLicenseId: reissueLicenseId, deviceKeyId: newDeviceId, installationBinding: newBinding };
-    const canonical = value => value === null || typeof value !== "object" ? JSON.stringify(value) :
-        Array.isArray(value) ? "[" + value.map(canonical).join(",") + "]" :
-        "{" + Object.keys(value).sort().map(key => JSON.stringify(key) + ":" + canonical(value[key])).join(",") + "}";
-    const proofMessage = reissueChallenge.nonce + "." + String(timestamp) + "." + canonical(proofPayload);
+    const canonicalReissue = value => value === null || typeof value !== "object" ? JSON.stringify(value) :
+        Array.isArray(value) ? "[" + value.map(canonicalReissue).join(",") + "]" :
+        "{" + Object.keys(value).sort().map(key => JSON.stringify(key) + ":" + canonicalReissue(value[key])).join(",") + "}";
+    const proofMessage = reissueChallenge.nonce + "." + String(timestamp) + "." + canonicalReissue(proofPayload);
     const validSignature = Buffer.from(await crypto.webcrypto.subtle.sign(
         { name: "ECDSA", hash: "SHA-256" }, newDevicePair.privateKey, new TextEncoder().encode(proofMessage))).toString("base64");
     const invalidProof = await request(worker, env, "/api/students/device-reissues/proof", "POST", {
