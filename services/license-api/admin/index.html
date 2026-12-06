@@ -89,6 +89,23 @@
   <section class="card">
     <div class="section-head"><h2>مجوزها</h2><button class="secondary" data-action="loadLicenses">به‌روزرسانی</button></div>
     <div id="licenses"></div>
+    <div class="device-reissue card" id="deviceReissueCard">
+      <h3>انتقال مجوز به دستگاه جدید</h3>
+      <p class="muted">فقط مجوز فعال دانش‌آموز را انتخاب کنید. کد انتقال ۱۰ دقیقه اعتبار دارد و فقط یک‌بار نمایش داده می‌شود. ساخت درخواست، مجوز فعلی را لغو نمی‌کند.</p>
+      <div class="form-row">
+        <select id="deviceReissueLicense"><option value="">انتخاب مجوز فعال دانش‌آموز</option></select>
+        <button id="deviceReissueButton" data-action="createDeviceReissue">ساخت کد انتقال</button>
+      </div>
+      <div id="deviceReissueOutput" class="code-box" hidden>
+        <div>دانش‌آموز: <span id="deviceReissueStudent"></span></div>
+        <div>کد انتقال: <strong id="deviceReissueCode"></strong></div>
+        <div>اعتبار تا: <span id="deviceReissueExpiry"></span></div>
+        <button class="secondary" data-action="copyDeviceReissueCode">کپی کد</button>
+        <p>این کد را اکنون به دانش‌آموز بدهید. پس از بستن یا تازه‌سازی صفحه، کد قابل بازیابی نیست؛ فقط وضعیت درخواست در تاریخچه می‌ماند.</p>
+      </div>
+      <div class="section-head"><h3>درخواست‌های انتقال اخیر</h3><button class="secondary" data-action="loadDeviceReissues">به‌روزرسانی</button></div>
+      <div id="deviceReissueHistory"></div>
+    </div>
     <div class="action-box">
       <input id="licenseIdAction" placeholder="License ID">
       <input id="extendUntil" type="datetime-local">

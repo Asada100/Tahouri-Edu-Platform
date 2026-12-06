@@ -1268,7 +1268,7 @@ async function adminRoute(request, env, url, headers) {
     const oldLicense = await env.DB.prepare(`SELECT l.license_id AS licenseId, l.product_id AS productId,
       l.student_id AS studentId, l.grade_id AS gradeId, l.academic_year AS academicYear,
       l.valid_from AS validFrom, l.valid_until AS validUntil, l.status,
-      s.status AS studentStatus, s.activation_status AS activationStatus
+      s.full_name AS fullName, s.status AS studentStatus, s.activation_status AS activationStatus
       FROM licenses l JOIN student_accounts s ON s.student_id = l.student_id
       WHERE l.license_id = ?`).bind(oldLicenseId).first();
     if (!oldLicense || oldLicense.productId !== PRODUCT_ID ||
@@ -1321,9 +1321,11 @@ async function adminRoute(request, env, url, headers) {
   }
   if (path === "/api/admin/licenses" && request.method === "GET") {
     const licenses = await listRows(env, `SELECT license_id AS licenseId, product_id AS productId,
-      student_id AS studentId, grade_id AS gradeId, academic_year AS academicYear,
-      valid_from AS validFrom, valid_until AS validUntil, installation_binding AS installationBinding,
-      status, created_at AS createdAt, revoked_at AS revokedAt FROM licenses
+      l.student_id AS studentId, l.grade_id AS gradeId, l.academic_year AS academicYear,
+      l.valid_from AS validFrom, l.valid_until AS validUntil, l.installation_binding AS installationBinding,
+      l.status, l.created_at AS createdAt, l.revoked_at AS revokedAt,
+      s.full_name AS studentName, s.status AS studentStatus, s.activation_status AS activationStatus
+      FROM licenses l JOIN student_accounts s ON s.student_id = l.student_id
       ORDER BY created_at DESC LIMIT 500`);
     const now = Date.now();
     for (const item of licenses) {

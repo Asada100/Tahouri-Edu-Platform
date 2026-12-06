@@ -291,6 +291,40 @@ try {
   assert.equal(licenseTwo.licenseId, activationTwo.body.entitlement.claims.licenseId);
   assert.equal(licenseThree.licenseId, activationThree.body.entitlement.claims.licenseId);
 
+  // The admin UI can create a one-time device reissue code for an eligible active license.
+  const reissueSelect = page.locator("#deviceReissueLicense");
+  await page.waitForFunction(() => document.querySelector("#deviceReissueLicense")?.options.length >= 4);
+  await reissueSelect.selectOption(licenseOne.licenseId);
+  const reissueResponsePromise = page.waitForResponse(response =>
+    response.url().endsWith("/api/admin/licenses/device-reissues") &&
+    response.request().method() === "POST"
+  );
+  await page.locator('[data-action="createDeviceReissue"]').click();
+  const reissueResponse = await reissueResponsePromise;
+  assert.equal(reissueResponse.status(), 201,
+    "The authenticated admin UI must create a one-time device reissue request.");
+  const reissueBody = await reissueResponse.json();
+  assert.equal(reissueBody.request.studentId, "synthetic-student-01");
+  assert.equal(reissueBody.request.studentName, "دانش‌آموز آزمایشی یک");
+  assert.match(reissueBody.request.code, /^THR-[A-F0-9]{24}$/);
+  assert.equal(Date.parse(reissueBody.request.expiresAt)-Date.parse(reissueBody.request.createdAt), 10*60*1000);
+  await page.locator("#deviceReissueOutput:not([hidden])").waitFor();
+  assert.equal(await page.locator("#deviceReissueCode").innerText(), reissueBody.request.code);
+  assert.match(await page.locator("#deviceReissueExpiry").innerText(), /.+/);
+  const reissueHistoryResponse = await page.request.get(baseUrl + "/api/admin/licenses/device-reissues", {
+    headers: { cookie: await context.cookies().then(cookies => cookies.map(c => c.name + "=" + c.value).join("; ")) }
+  });
+  assert.equal(reissueHistoryResponse.status(), 200);
+  const reissueHistoryBody = await reissueHistoryResponse.json();
+  assert.equal(reissueHistoryBody.requests[0].requestId, reissueBody.request.requestId);
+  assert.equal(Object.hasOwn(reissueHistoryBody.requests[0], "code"), false,
+    "The history endpoint must never disclose the one-time plaintext code.");
+  assert.equal(JSON.stringify(reissueHistoryBody).includes(reissueBody.request.code), false,
+    "The one-time plaintext code must not be recoverable from the history endpoint.");
+  assert.equal(await page.locator("#licenses").innerText().then(text => text.includes("active")), true,
+    "Creating a transfer request must leave the existing license active.");
+  assert.match(await page.locator("#deviceReissueHistory").innerText(), /در انتظار دستگاه جدید/);
+
   // Logout must revoke the authenticated browser session.
   await page.locator('[data-action="logout"]').click();
   await page.locator("#loginCard:not([hidden])").waitFor();

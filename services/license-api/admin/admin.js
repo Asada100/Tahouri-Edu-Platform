@@ -75,7 +75,49 @@ async function revokeGuardianInvitation(invitationId){
 }
 
 async function loadCodes(){const d=await api("/api/admin/codes");document.getElementById("codes").innerHTML=table(["کد","شناسه دانش‌آموز","پایه","سال","نوع رزرو","وضعیت","ساخته‌شده","استفاده‌شده","مجوز"],d.codes.map(x=>[x.codePreview,x.studentId||"—",x.gradeId,x.academicYear,x.renewalMode==="repeat"?"تکرار پایه":"پایه سال بعد",x.status,x.createdAt,x.usedAt||"—",x.licenseId||"—"]))}
-async function loadLicenses(){const d=await api("/api/admin/licenses");document.getElementById("licenses").innerHTML=table(["مجوز","پروفایل","پایه","سال","از","تا","وضعیت"],d.licenses.map(x=>[x.licenseId,x.studentId,x.gradeId,x.academicYear,x.validFrom,x.validUntil,x.status]))}
+async function loadLicenses(){
+ const d=await api("/api/admin/licenses");
+ const licenses=d.licenses||[];
+ document.getElementById("licenses").innerHTML=table(["مجوز","دانش‌آموز","شناسه پروفایل","پایه","سال","از","تا","وضعیت"],licenses.map(x=>[x.licenseId,x.studentName||"—",x.studentId,x.gradeId,x.academicYear,x.validFrom,x.validUntil,x.status]));
+ const select=document.getElementById("deviceReissueLicense");
+ if(select){
+  const previous=select.value,now=Date.now();
+  const eligible=licenses.filter(x=>x.productId==="tahouri-edu"&&x.status==="active"&&x.studentStatus==="active"&&x.activationStatus==="active"&&Date.parse(x.validFrom)<=now&&Date.parse(x.validUntil)>now);
+  select.innerHTML='<option value="">انتخاب مجوز فعال دانش‌آموز</option>'+eligible.map(x=>'<option value="'+e(x.licenseId)+'">'+e(x.studentName||x.studentId)+' — '+e(x.gradeId)+' — '+e(x.licenseId)+'</option>').join("");
+  if(eligible.some(x=>x.licenseId===previous))select.value=previous;
+ }
+}
+async function loadDeviceReissues(){
+ const d=await api("/api/admin/licenses/device-reissues");
+ const rows=(d.requests||[]).map(x=>{
+  const labels={pending:"در انتظار دستگاه جدید",proved:"اثبات دستگاه انجام شد",completed:"تکمیل‌شده",cancelled:"لغوشده",expired:"منقضی"};
+  return [x.studentName||x.studentId,x.studentId,x.oldLicenseId,labels[x.status]||x.status,x.createdAt,x.expiresAt,x.proofVerifiedAt||"—"];
+ });
+ document.getElementById("deviceReissueHistory").innerHTML=table(["دانش‌آموز","شناسه","مجوز قبلی","وضعیت","ایجاد","انقضا","اثبات دستگاه"],rows);
+}
+async function createDeviceReissue(){
+ const select=document.getElementById("deviceReissueLicense"),licenseId=select.value;
+ if(!licenseId){alert("ابتدا مجوز فعال دانش‌آموز را انتخاب کنید.");return}
+ const option=select.selectedOptions[0];
+ if(!confirm("برای "+option.textContent+" درخواست انتقال ۱۰ دقیقه‌ای ساخته شود؟ مجوز فعلی لغو نمی‌شود."))return;
+ const button=document.getElementById("deviceReissueButton");
+ button.disabled=true;
+ try{
+  const d=await api("/api/admin/licenses/device-reissues",{method:"POST",body:JSON.stringify({oldLicenseId:licenseId})});
+  const box=document.getElementById("deviceReissueOutput");
+  document.getElementById("deviceReissueStudent").textContent=d.request.studentName||d.request.studentId;
+  document.getElementById("deviceReissueCode").textContent=d.request.code;
+  document.getElementById("deviceReissueExpiry").textContent=new Date(d.request.expiresAt).toLocaleString("fa-IR");
+  box.hidden=false;
+  await Promise.all([loadDeviceReissues(),loadLicenses()]);
+ }catch(x){alert(x.message)}
+ finally{button.disabled=false}
+}
+async function copyDeviceReissueCode(){
+ const code=document.getElementById("deviceReissueCode").textContent;
+ try{await navigator.clipboard.writeText(code);alert("کد انتقال کپی شد.");}
+ catch{alert("کپی خودکار در این مرورگر در دسترس نیست؛ کد را انتخاب و کپی کنید.")}
+}
 async function loadPayments(){const d=await api("/api/admin/payments");document.getElementById("payments").innerHTML=table(["شناسه","درگاه","وضعیت","مبلغ","پایه","سال","مجوز","زمان"],d.payments.map(x=>[x.paymentId,x.provider,x.status,(x.amount??"")+" "+(x.currency??""),x.gradeId||"—",x.academicYear||"—",x.licenseId||"—",x.createdAt]))}
 async function loadAudit(){const d=await api("/api/admin/audit");document.getElementById("audit").innerHTML=table(["رویداد","عامل","مجوز","زمان","جزئیات"],d.audit.map(x=>[x.eventType,x.actor,x.licenseId||"—",x.createdAt,JSON.stringify(x.metadata||{})]))}
 function table(headers,rows){if(!rows.length)return "<p class='muted'>موردی وجود ندارد.</p>";return "<div class='table-wrap'><table><thead><tr>"+headers.map(h=>"<th>"+e(h)+"</th>").join("")+"</tr></thead><tbody>"+rows.map(r=>"<tr>"+r.map(v=>"<td>"+e(v)+"</td>").join("")+"</tr>").join("")+"</tbody></table></div>"}
@@ -108,12 +150,12 @@ async function revokeCode(){try{const code=document.getElementById("revokeCode")
 async function revokeLicense(){try{const licenseId=document.getElementById("licenseIdAction").value.trim();if(!licenseId)throw Error("License ID را وارد کنید.");if(!confirm("این مجوز لغو شود؟"))return;await api("/api/admin/licenses/revoke",{method:"POST",body:JSON.stringify({licenseId})});await loadLicenses();alert("مجوز لغو شد.")}catch(x){alert(x.message)}}
 async function extendLicense(){try{const licenseId=document.getElementById("licenseIdAction").value.trim(),v=document.getElementById("extendUntil").value;if(!licenseId||!v)throw Error("License ID و تاریخ پایان را وارد کنید.");await api("/api/admin/licenses/extend",{method:"POST",body:JSON.stringify({licenseId,validUntil:new Date(v).toISOString()})});await loadLicenses();alert("مجوز تمدید شد.")}catch(x){alert(x.message)}}
 async function searchAll(){try{const q=document.getElementById("searchQ").value.trim();if(!q)throw Error("عبارت جستجو را وارد کنید.");const d=await api("/api/admin/search?q="+encodeURIComponent(q));document.getElementById("searchResults").innerHTML="<h3>مجوزها</h3>"+table(["مجوز","پروفایل","پایه","سال","وضعیت"],d.licenses.map(v=>[v.licenseId,v.studentId,v.gradeId,v.academicYear,v.status]))+"<h3>کدها</h3>"+table(["کد","پایه","سال","وضعیت","مجوز"],d.codes.map(v=>[v.codePreview,v.gradeId,v.academicYear,v.status,v.licenseId||"—"]))}catch(x){alert(x.message)}}
-async function loadAll(){await loadHealth();await Promise.all([loadMetrics(),loadAlerts(),loadStudents(),loadCodes(),loadLicenses(),loadPayments(),loadAudit(),loadGuardianInvitations()])}
+async function loadAll(){await loadHealth();await Promise.all([loadMetrics(),loadAlerts(),loadStudents(),loadCodes(),loadLicenses(),loadDeviceReissues(),loadPayments(),loadAudit(),loadGuardianInvitations()])}
 document.addEventListener("click", event => {
   const target = event.target.closest("[data-action]");
   if (!target) return;
   const action = target.dataset.action;
-  const actions = { login, loadAll, logout, revokeAllSessions, searchAll, loadStudents, importStudentsFile, createBulkCodesFromFile, loadCodes, createCodes, revokeCode, loadLicenses, revokeLicense, loadPayments, loadAudit, createGuardianInvitation, loadGuardianInvitations };
+  const actions = { login, loadAll, logout, revokeAllSessions, searchAll, loadStudents, importStudentsFile, createBulkCodesFromFile, loadCodes, createCodes, revokeCode, loadLicenses, loadDeviceReissues, createDeviceReissue, copyDeviceReissueCode, revokeLicense, loadPayments, loadAudit, createGuardianInvitation, loadGuardianInvitations };
   if (Object.prototype.hasOwnProperty.call(actions, action)) actions[action]();
 });
 document.addEventListener("click", event => {
