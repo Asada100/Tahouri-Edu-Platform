@@ -858,7 +858,7 @@ async function main() {
         headers: { "origin": env.ADMIN_ORIGIN, "cookie": adminCookie }
     }), env);
     assert.equal(listedStudents.status, 200);
-    assert.equal((await listedStudents.json()).students.length, 6, "Four administrator-imported profiles plus the guardian-link and invitation-race fixtures should appear; public enrollment must not create accounts.");
+    assert.equal((await listedStudents.json()).students.length, 7, "Four administrator-imported profiles plus the guardian-link, invitation-race, and device-reissue fixtures should appear; public enrollment must not create accounts.");
 
     const bulkCodeCountBefore = Number(db.prepare("SELECT COUNT(*) AS count FROM activation_codes").get().count);
     const bulkCodesResponse = await worker.fetch(new Request("https://api.example.test/api/admin/codes/bulk", {
