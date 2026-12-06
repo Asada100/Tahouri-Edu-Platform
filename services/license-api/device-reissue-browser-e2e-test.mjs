@@ -1,11 +1,8 @@
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
-import { generateKeyPairSync, sign } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { generateKeyPairSync, sign, createPublicKey, verify } from "node:crypto";
 import { resolve } from "node:path";
 import { chromium } from "playwright";
 
-const require = createRequire(import.meta.url);
 const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const publicKeyPem = publicKey.export({ type: "spki", format: "pem" }).toString();
 const oldLicenseId = "lic-browser-reissue-old";
@@ -27,54 +24,54 @@ function entitlement(licenseId, deviceKeyId, installationBinding) {
     algorithm: "RSASSA-PKCS1-v1_5-SHA256"
   };
 }
+function canonical(value) {
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) return "[" + value.map(canonical).join(",") + "]";
+  return "{" + Object.keys(value).sort().map(key => JSON.stringify(key) + ":" + canonical(value[key])).join(",") + "}";
+}
 
-const oldEnvelope = entitlement(oldLicenseId, "old-device-key", "old-installation-binding");
 const state = {
-  proved: false,
-  finalized: false,
-  oldLicenseStatus: "active",
-  requestId: "browser-reissue-request",
-  nonce: "a".repeat(64),
-  newDeviceKeyId: "",
-  newBinding: "",
-  replacement: null
+  proved: false, finalized: false, oldLicenseStatus: "active",
+  requestId: "browser-reissue-request", nonce: "a".repeat(64),
+  newDeviceKeyId: "", newBinding: "", publicKeyJwk: null, replacement: null
 };
-
 const browser = await chromium.launch({ headless: true });
 const oldContext = await browser.newContext();
 const newContext = await browser.newContext();
 
-async function preparePage(context, { seedOldEntitlement }) {
+async function preparePage(context) {
   const page = await context.newPage();
-  await page.goto("http://127.0.0.1:8787/admin", { waitUntil: "domcontentloaded" });
-  await page.addScriptTag({ content: \`
-    window.TahouriServiceConfig = {
-      enabled: true, mode: "test", productId: "tahouri-edu", entitlementVersion: 1,
-      apiBaseUrl: location.origin + "/api", guardianApiBaseUrl: location.origin + "/api",
-      publicKeyPem: \${JSON.stringify(publicKeyPem)}
-    };
-    window.ProfileManager = { get: () => ({ studentId: \${JSON.stringify(studentId)}, grade: "grade6", gradeId: "grade6" }) };
-    window.LicenseManager = { initializeRemoteEntitlement: async () => true };
-  \` });
-  if (seedOldEntitlement) {
-    await page.evaluate(value => localStorage.setItem("Tahouri_Signed_Entitlement_v1", JSON.stringify([value])), oldEnvelope);
-  }
+  await page.goto("http://127.0.0.1:8787/__test/health", { waitUntil: "domcontentloaded" });
+  await page.setContent("<!doctype html><html><head></head><body></body></html>");
+  const config = {
+    enabled: true, mode: "test", productId: "tahouri-edu", entitlementVersion: 1,
+    apiBaseUrl: "http://127.0.0.1:8787/api",
+    guardianApiBaseUrl: "http://127.0.0.1:8787/api",
+    publicKeyPem
+  };
+  const profile = { studentId, grade: "grade6", gradeId: "grade6" };
+  const bootstrap = "window.TahouriServiceConfig = " + JSON.stringify(config) + ";" +
+    "window.ProfileManager = { get: () => " + JSON.stringify(profile) + " };" +
+    "window.LicenseManager = { initializeRemoteEntitlement: async () => true };";
+  await page.addScriptTag({ content: bootstrap });
   for (const file of [
     "../../engine/core/tahouriEntitlementVerifier.js",
     "../../engine/core/tahouriEntitlementStore.js",
     "../../engine/core/tahouriStudentProgressSync.js"
-  ]) {
-    await page.addScriptTag({ path: resolve(process.cwd(), file) });
-  }
+  ]) await page.addScriptTag({ path: resolve(process.cwd(), file) });
   return page;
 }
 
 try {
-  const oldPage = await preparePage(oldContext, { seedOldEntitlement: true });
-  const newPage = await preparePage(newContext, { seedOldEntitlement: true });
-
+  const oldPage = await preparePage(oldContext);
+  const newPage = await preparePage(newContext);
   const oldDevice = await oldPage.evaluate(() => window.TahouriStudentProgressSync.prepareActivation("student-browser-reissue"));
-  const oldDeviceKey = await oldPage.evaluate(async () => {
+  const oldEnvelope = entitlement(oldLicenseId, oldDevice.deviceKeyId, "old-installation-binding");
+  for (const page of [oldPage, newPage]) {
+    await page.evaluate(value => localStorage.setItem("Tahouri_Signed_Entitlement_v1", JSON.stringify([value])), oldEnvelope);
+  }
+
+  const oldKeyState = await oldPage.evaluate(async () => {
     const db = await new Promise((resolve, reject) => {
       const request = indexedDB.open("TahouriStudentSync", 1);
       request.onsuccess = () => resolve(request.result);
@@ -86,7 +83,7 @@ try {
       request.onerror = () => reject(request.error);
     });
   });
-  assert.equal(oldDeviceKey.extractable, false, "The old device private key must be non-extractable.");
+  assert.equal(oldKeyState.extractable, false, "The old device private key must be non-extractable.");
 
   const apiCalls = [];
   await newPage.route("**/api/students/device-reissues/**", async route => {
@@ -98,6 +95,7 @@ try {
     if (url.pathname.endsWith("/challenge")) {
       state.newDeviceKeyId = body.deviceKeyId;
       state.newBinding = body.installationBinding;
+      state.publicKeyJwk = body.publicKeyJwk;
       state.replacement = entitlement(newLicenseId, state.newDeviceKeyId, state.newBinding);
       await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({
         ok: true, requestId: state.requestId, studentId, oldLicenseId,
@@ -108,7 +106,14 @@ try {
     }
     if (url.pathname.endsWith("/proof")) {
       assert.equal(body.requestId, state.requestId);
-      assert.match(body.signature, /^[A-Za-z0-9+/]+=*$/);
+      const payload = {
+        purpose: "device-reissue", requestId: state.requestId, studentId, oldLicenseId,
+        deviceKeyId: state.newDeviceKeyId, installationBinding: state.newBinding
+      };
+      const signedText = state.nonce + "." + String(body.timestamp) + "." + canonical(payload);
+      const key = createPublicKey({ key: state.publicKeyJwk, format: "jwk" });
+      assert.equal(verify("sha256", Buffer.from(signedText), { key, dsaEncoding: "ieee-p1363" },
+        Buffer.from(body.signature, "base64")), true, "Browser proof must be a valid ECDSA P-256 signature.");
       state.proved = true;
       await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({
         ok: true, requestId: state.requestId, status: "proved"
@@ -150,9 +155,9 @@ try {
   assert.equal(newStore[0].claims.licenseId, newLicenseId);
   assert.equal(newStore[0].claims.deviceKeyId, state.newDeviceKeyId);
   assert.equal(newStore[0].claims.installationBinding, state.newBinding);
-  assert.equal(newStore[0].claims.validUntil, validUntil,
-    "The replacement entitlement must preserve the original expiry.");
-  const newDeviceKey = await newPage.evaluate(async () => {
+  assert.equal(newStore[0].claims.validUntil, validUntil, "The replacement entitlement must preserve the original expiry.");
+
+  const newKeyState = await newPage.evaluate(async () => {
     const db = await new Promise((resolve, reject) => {
       const request = indexedDB.open("TahouriStudentSync", 1);
       request.onsuccess = () => resolve(request.result);
@@ -160,13 +165,18 @@ try {
     });
     return new Promise((resolve, reject) => {
       const request = db.transaction("device", "readonly").objectStore("device").get("student:student-browser-reissue");
-      request.onsuccess = () => resolve({ extractable: request.result.keyPair.privateKey.extractable, type: request.result.keyPair.privateKey.type, pending: request.result.pendingReissue });
+      request.onsuccess = () => resolve({
+        extractable: request.result.keyPair.privateKey.extractable,
+        type: request.result.keyPair.privateKey.type,
+        pending: request.result.pendingReissue
+      });
       request.onerror = () => reject(request.error);
     });
   });
-  assert.equal(newDeviceKey.extractable, false, "The new device private key must be non-extractable in IndexedDB.");
-  assert.equal(newDeviceKey.type, "private");
-  assert.equal(newDeviceKey.pending, null, "Completed transfer state must be cleared from the new device.");
+  assert.equal(newKeyState.extractable, false, "The new device private key must be non-extractable in IndexedDB.");
+  assert.equal(newKeyState.type, "private");
+  assert.equal(newKeyState.pending, null, "Completed transfer state must be cleared from the new device.");
+
   const oldStore = await oldPage.evaluate(() => window.TahouriEntitlementStore.readAll());
   assert.equal(oldStore[0].claims.licenseId, oldLicenseId,
     "The old browser keeps its cached entitlement, while server-side status is revoked.");
@@ -184,6 +194,7 @@ try {
     replacementExpiryPreserved: true,
     privateKeysNonExtractable: true,
     indexedDbContextsIsolated: oldDevice.deviceKeyId !== state.newDeviceKeyId,
+    browserProofSignatureValid: true,
     adminApprovalRequired: true
   }, null, 2));
 } catch (error) {
