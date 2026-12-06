@@ -1320,12 +1320,12 @@ async function health(env, headers, requestId) {
     const result = await env.DB.prepare("SELECT MAX(version) AS version FROM schema_migrations").first();
     schemaVersion = Number(result?.version || 0);
     const requiredTables = await env.DB.prepare(
-      "SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'table' AND name IN ('activation_codes','licenses','audit_log','payments','admin_sessions','admin_login_attempts','schema_migrations','student_accounts','guardian_accounts','guardian_contacts','guardian_student_links','otp_challenges','guardian_sessions','guardian_student_invitations','guardian_link_requests','guardian_link_proof_challenges')"
+      "SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'table' AND name IN ('activation_codes','licenses','audit_log','payments','admin_sessions','admin_login_attempts','schema_migrations','student_accounts','guardian_accounts','guardian_contacts','guardian_student_links','otp_challenges','guardian_sessions','guardian_student_invitations','guardian_link_requests','guardian_link_proof_challenges','admin_device_reissues')"
     ).first();
     const requiredIndexes = await env.DB.prepare(
       "SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'index' AND name IN ('idx_audit_actor_event_created','idx_licenses_code_hash_unique','idx_activation_grade_year_status','idx_student_accounts_grade_status','idx_activation_student_status','idx_guardian_link_requests_one_pending','idx_guardian_link_requests_student_pending','idx_guardian_link_proof_challenges_expiry')"
     ).first();
-    database = schemaVersion >= 12 && Number(requiredTables?.count || 0) === 16 &&
+    database = schemaVersion >= 13 && Number(requiredTables?.count || 0) === 17 &&
       Number(requiredIndexes?.count || 0) === 8
       ? "connected" : "schema_incomplete";
   } catch { database = "unavailable_or_unmigrated"; }
