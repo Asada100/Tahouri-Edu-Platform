@@ -705,6 +705,17 @@ async function main() {
         .run(reissueLicenseId, reissueStudentId, String(currentIranianYear()),
             new Date(Date.now() - 60000).toISOString(), new Date(Date.now() + 86400000).toISOString(),
             "old-device-binding", reissueNow);
+
+    const oldClaims = { licenseId: reissueLicenseId, productId: "tahouri-edu",
+        academicYear: String(currentIranianYear()), gradeScope: "grade6", studentId: reissueStudentId,
+        validFrom: new Date(Date.now() - 60000).toISOString(),
+        validUntil: new Date(Date.now() + 86400000).toISOString(),
+        installationBinding: "old-device-binding", entitlementVersion: 1, deviceKeyId: "old-device-key" };
+    const oldSignature = crypto.sign("RSA-SHA256", Buffer.from(JSON.stringify(oldClaims)), pair.privateKey).toString("base64");
+    db.prepare("UPDATE licenses SET device_key_id = ?, device_public_key_jwk = ?, entitlement_json = ? WHERE license_id = ?")
+        .run("old-device-key", JSON.stringify({ kty: "EC", crv: "P-256", x: "old-x", y: "old-y" }),
+            JSON.stringify({ claims: oldClaims, signature: oldSignature, algorithm: "RSASSA-PKCS1-v1_5-SHA256" }), reissueLicenseId);
+
     const reissueUnauthenticated = await worker.fetch(new Request("https://api.example.test/api/admin/licenses/device-reissues", {
         method: "POST", headers: { origin: env.ADMIN_ORIGIN, "content-type": "application/json" },
         body: JSON.stringify({ oldLicenseId: reissueLicenseId })
@@ -741,6 +752,86 @@ async function main() {
     assert.equal(listedReissues.requests.length, 1);
     assert(!JSON.stringify(listedReissues).includes(reissueBody.request.code),
         "The handoff code must not be returned again by the list endpoint.");
+
+    const newDevicePair = await crypto.webcrypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"]);
+    const newDeviceJwk = await crypto.webcrypto.subtle.exportKey("jwk", newDevicePair.publicKey);
+    const newDeviceId = "new-device-key-" + crypto.randomUUID();
+    const newBinding = "new-installation-" + crypto.randomUUID();
+    const challengeResponse = await request(worker, env, "/api/students/device-reissues/challenge", "POST", {
+        code: reissueBody.request.code, deviceKeyId: newDeviceId, publicKeyJwk: newDeviceJwk, installationBinding: newBinding
+    });
+    assert.equal(challengeResponse.status, 200, "A valid handoff code and new device public key must receive a proof challenge.");
+    const reissueChallenge = await challengeResponse.json();
+    assert.equal(reissueChallenge.studentId, reissueStudentId);
+    assert.equal(db.prepare("SELECT status FROM admin_device_reissues WHERE request_id = ?").get(reissueBody.request.requestId).status, "pending");
+    const timestamp = Date.now();
+    const proofPayload = { purpose: "device-reissue", requestId: reissueBody.request.requestId,
+        studentId: reissueStudentId, oldLicenseId: reissueLicenseId, deviceKeyId: newDeviceId, installationBinding: newBinding };
+    const canonical = value => value === null || typeof value !== "object" ? JSON.stringify(value) :
+        Array.isArray(value) ? "[" + value.map(canonical).join(",") + "]" :
+        "{" + Object.keys(value).sort().map(key => JSON.stringify(key) + ":" + canonical(value[key])).join(",") + "}";
+    const proofMessage = reissueChallenge.nonce + "." + String(timestamp) + "." + canonical(proofPayload);
+    const validSignature = Buffer.from(await crypto.webcrypto.subtle.sign(
+        { name: "ECDSA", hash: "SHA-256" }, newDevicePair.privateKey, new TextEncoder().encode(proofMessage))).toString("base64");
+    const invalidProof = await request(worker, env, "/api/students/device-reissues/proof", "POST", {
+        requestId: reissueBody.request.requestId, nonce: reissueChallenge.nonce, timestamp, signature: "AA=="
+    });
+    assert.equal(invalidProof.status, 401, "An invalid device signature must not prove ownership.");
+    assert.equal(db.prepare("SELECT status FROM admin_device_reissues WHERE request_id = ?").get(reissueBody.request.requestId).status, "pending");
+    const validProof = await request(worker, env, "/api/students/device-reissues/proof", "POST", {
+        requestId: reissueBody.request.requestId, nonce: reissueChallenge.nonce, timestamp, signature: validSignature
+    });
+    assert.equal(validProof.status, 200, "The new device must prove possession of its non-exportable private key.");
+    assert.equal((await validProof.json()).status, "proved");
+    assert.equal(db.prepare("SELECT status FROM admin_device_reissues WHERE request_id = ?").get(reissueBody.request.requestId).status, "proved");
+    assert.equal(db.prepare("SELECT status FROM licenses WHERE license_id = ?").get(reissueLicenseId).status, "active",
+        "Proof alone must not revoke the old license.");
+    const replayProof = await request(worker, env, "/api/students/device-reissues/proof", "POST", {
+        requestId: reissueBody.request.requestId, nonce: reissueChallenge.nonce, timestamp, signature: validSignature
+    });
+    assert.equal(replayProof.status, 409, "A device proof challenge must be one-time.");
+    const unauthorizedFinalize = await worker.fetch(new Request("https://api.example.test/api/admin/licenses/device-reissues/finalize", {
+        method: "POST", headers: { origin: env.ADMIN_ORIGIN, "content-type": "application/json" },
+        body: JSON.stringify({ requestId: reissueBody.request.requestId })
+    }), env);
+    assert.equal(unauthorizedFinalize.status, 401, "Finalization must require an authenticated administrator.");
+    const finalize = await worker.fetch(new Request("https://api.example.test/api/admin/licenses/device-reissues/finalize", {
+        method: "POST", headers: { origin: env.ADMIN_ORIGIN, "content-type": "application/json", cookie: adminCookie },
+        body: JSON.stringify({ requestId: reissueBody.request.requestId })
+    }), env);
+    assert.equal(finalize.status, 200, "An administrator must be able to finalize a proved device transfer.");
+    const finalized = await finalize.json();
+    const replacement = db.prepare("SELECT * FROM licenses WHERE license_id = ?").get(finalized.replacementLicenseId);
+    assert(replacement, "Finalization must create a replacement license.");
+    assert.equal(replacement.status, "active");
+    assert.equal(replacement.student_id, reissueStudentId);
+    assert.equal(replacement.grade_id, "grade6");
+    assert.equal(replacement.valid_until, oldClaims.validUntil, "Replacement must preserve the original expiry without extending validity.");
+    assert.equal(replacement.installation_binding, newBinding);
+    assert.equal(replacement.device_key_id, newDeviceId);
+    assert.equal(db.prepare("SELECT status FROM licenses WHERE license_id = ?").get(reissueLicenseId).status, "revoked",
+        "The old license is revoked only after the replacement license is inserted.");
+    const replacementEnvelope = JSON.parse(replacement.entitlement_json);
+    const replacementVerifier = crypto.createVerify("RSA-SHA256");
+    replacementVerifier.update(JSON.stringify(replacementEnvelope.claims)); replacementVerifier.end();
+    assert.equal(replacementVerifier.verify(pair.publicKey, Buffer.from(replacementEnvelope.signature, "base64")), true,
+        "Replacement entitlement must be signed by the configured license signing key.");
+    assert.equal(replacementEnvelope.claims.deviceKeyId, newDeviceId);
+    const resultResponse = await request(worker, env, "/api/students/device-reissues/result?requestId=" +
+        encodeURIComponent(reissueBody.request.requestId) + "&deviceKeyId=" + encodeURIComponent(newDeviceId), "GET");
+    assert.equal(resultResponse.status, 200);
+    const resultBody = await resultResponse.json();
+    assert.equal(resultBody.ready, true);
+    assert.equal(resultBody.entitlement.claims.licenseId, finalized.replacementLicenseId);
+    const wrongDeviceResult = await request(worker, env, "/api/students/device-reissues/result?requestId=" +
+        encodeURIComponent(reissueBody.request.requestId) + "&deviceKeyId=attacker-device", "GET");
+    assert.equal((await wrongDeviceResult.json()).ready, false, "Only the proved device key may retrieve the replacement entitlement.");
+    const finalizeReplay = await worker.fetch(new Request("https://api.example.test/api/admin/licenses/device-reissues/finalize", {
+        method: "POST", headers: { origin: env.ADMIN_ORIGIN, "content-type": "application/json", cookie: adminCookie },
+        body: JSON.stringify({ requestId: reissueBody.request.requestId })
+    }), env);
+    assert.equal(finalizeReplay.status, 409, "A completed transfer must not be finalized a second time.");
+
     const invalidReissue = await worker.fetch(new Request("https://api.example.test/api/admin/licenses/device-reissues", {
         method: "POST", headers: { origin: env.ADMIN_ORIGIN, "content-type": "application/json", cookie: adminCookie },
         body: JSON.stringify({ oldLicenseId: "license-does-not-exist" })
