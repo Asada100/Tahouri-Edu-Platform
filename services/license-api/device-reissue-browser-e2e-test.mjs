@@ -51,7 +51,7 @@ async function preparePage(context) {
   };
   const profile = { studentId, grade: "grade6", gradeId: "grade6" };
   const bootstrap = "window.TahouriServiceConfig = " + JSON.stringify(config) + ";" +
-    "window.ProfileManager = { get: () => " + JSON.stringify(profile) + " };" +
+    "window.ProfileManager = { get: () => (" + JSON.stringify(profile) + ") };" +
     "window.LicenseManager = { initializeRemoteEntitlement: async () => true };";
   await page.addScriptTag({ content: bootstrap });
   for (const file of [
