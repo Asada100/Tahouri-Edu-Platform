@@ -472,7 +472,8 @@ async function studentDeviceReissueChallenge(request, env, headers) {
       AND s.status = 'active' AND s.activation_status = 'active' LIMIT 1`)
     .bind(codeHash, now).first();
   if (!row || Date.parse(row.validUntil) <= Date.now() || Date.parse(row.validFrom) > Date.now() ||
-      row.oldBinding === installationBinding || (row.oldDeviceKeyId && row.oldDeviceKeyId === deviceKeyId))
+      row.oldBinding === installationBinding || (row.oldDeviceKeyId && row.oldDeviceKeyId === deviceKeyId) ||
+      !await verifyStudentLicense(env, row.oldLicenseId, row.studentId, row.oldBinding))
     return error("کد انتقال معتبر نیست یا منقضی شده است.", 409, headers);
   const nonce = randomHex(32), expiresAt = new Date(Date.now() + DEVICE_REISSUE_PROOF_TTL_MS).toISOString();
   const updated = await env.DB.prepare(`UPDATE admin_device_reissues
@@ -560,7 +561,8 @@ async function finalizeDeviceReissue(request, env, headers) {
       !row.deviceKeyId || !row.publicKeyJwk || !row.installationBinding ||
       row.deviceKeyId === row.oldDeviceKeyId || row.installationBinding === row.oldBinding ||
       !Number.isFinite(Date.parse(row.validFrom)) || Date.parse(row.validFrom) > Date.now() ||
-      !Number.isFinite(Date.parse(row.validUntil)) || Date.parse(row.validUntil) <= Date.now())
+      !Number.isFinite(Date.parse(row.validUntil)) || Date.parse(row.validUntil) <= Date.now() ||
+      !await verifyStudentLicense(env, row.oldLicenseId, row.studentId, row.oldBinding))
     return error("درخواست اثبات‌شده یا مجوز قبلی دیگر واجد شرایط صدور نیست.", 409, headers);
   const replacementLicenseId = "lic_" + crypto.randomUUID();
   const claims = { licenseId: replacementLicenseId, productId: row.productId,

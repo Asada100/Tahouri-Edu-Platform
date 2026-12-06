@@ -124,6 +124,7 @@ jobs:
         run: |
           node --input-type=module --check < worker.js
           node --check ../../engine/core/tahouriStudentProgressSync.js
+          node --check ../../engine/ui/licenseScreen.js
           node --check ../../engine/activity/activityLifecycle.js
           node --check ../../engine/core/guardianClient.js
           node --check ../../engine/ui/guardianScreen.js
