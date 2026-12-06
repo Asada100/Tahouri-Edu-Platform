@@ -293,7 +293,11 @@ try {
 
   // The admin UI can create a one-time device reissue code for an eligible active license.
   const reissueSelect = page.locator("#deviceReissueLicense");
-  await page.waitForFunction(() => document.querySelector("#deviceReissueLicense")?.options.length >= 4);
+  console.log("Device reissue eligibility:", JSON.stringify(licenses.map(item => ({ studentId: item.studentId, productId: item.productId, status: item.status, studentStatus: item.studentStatus, activationStatus: item.activationStatus, validFrom: item.validFrom, validUntil: item.validUntil }))));
+  await page.waitForFunction(() => document.querySelector("#deviceReissueLicense")?.options.length >= 4, { timeout: 5000 }).catch(async error => {
+    const state = await page.evaluate(() => ({ options: Array.from(document.querySelector("#deviceReissueLicense")?.options || []).map(option => ({ value: option.value, text: option.textContent })), pageErrors: window.__unusedPageErrors || [] }));
+    throw new Error("Device reissue selector did not populate. " + JSON.stringify(state) + " Original: " + error.message);
+  });
   await reissueSelect.selectOption(licenseOne.licenseId);
   const reissueResponsePromise = page.waitForResponse(response =>
     response.url().endsWith("/api/admin/licenses/device-reissues") &&
