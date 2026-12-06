@@ -753,6 +753,7 @@ async function main() {
     assert(!JSON.stringify(listedReissues).includes(reissueBody.request.code),
         "The handoff code must not be returned again by the list endpoint.");
 
+    {
     const newDevicePair = await crypto.webcrypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"]);
     const newDeviceJwk = await crypto.webcrypto.subtle.exportKey("jwk", newDevicePair.publicKey);
     const newDeviceId = "new-device-key-" + crypto.randomUUID();
@@ -831,6 +832,7 @@ async function main() {
         body: JSON.stringify({ requestId: reissueBody.request.requestId })
     }), env);
     assert.equal(finalizeReplay.status, 409, "A completed transfer must not be finalized a second time.");
+    }
 
     const invalidReissue = await worker.fetch(new Request("https://api.example.test/api/admin/licenses/device-reissues", {
         method: "POST", headers: { origin: env.ADMIN_ORIGIN, "content-type": "application/json", cookie: adminCookie },
