@@ -81,11 +81,28 @@ async function loadLicenses(){
 }
 async function loadDeviceReissues(){
  const d=await api("/api/admin/licenses/device-reissues");
+ const labels={pending:"در انتظار دستگاه جدید",proved:"اثبات دستگاه انجام شد",completed:"تکمیل‌شده",cancelled:"لغوشده",expired:"منقضی"};
  const rows=(d.requests||[]).map(x=>{
-  const labels={pending:"در انتظار دستگاه جدید",proved:"اثبات دستگاه انجام شد",completed:"تکمیل‌شده",cancelled:"لغوشده",expired:"منقضی"};
-  return [x.studentName||x.studentId,x.studentId,x.oldLicenseId,labels[x.status]||x.status,x.createdAt,x.expiresAt,x.proofVerifiedAt||"—"];
- });
- document.getElementById("deviceReissueHistory").innerHTML=table(["دانش‌آموز","شناسه","مجوز قبلی","وضعیت","ایجاد","انقضا","اثبات دستگاه"],rows);
+  const action=x.status==="proved"
+   ? "<button class='primary' data-action='finalizeDeviceReissue' data-request-id='"+e(x.requestId)+"'>تأیید و صدور مجوز</button>"
+   : "—";
+  return "<tr><td>"+e(x.studentName||x.studentId)+"</td><td>"+e(x.studentId)+"</td><td>"+e(x.oldLicenseId)+"</td><td>"+e(labels[x.status]||x.status)+"</td><td>"+e(x.createdAt)+"</td><td>"+e(x.expiresAt)+"</td><td>"+e(x.proofVerifiedAt||"—")+"</td><td>"+action+"</td></tr>";
+ }).join("");
+ document.getElementById("deviceReissueHistory").innerHTML=rows
+  ? "<div class='table-wrap'><table><thead><tr><th>دانش‌آموز</th><th>شناسه</th><th>مجوز قبلی</th><th>وضعیت</th><th>ایجاد</th><th>انقضا</th><th>اثبات دستگاه</th><th>عملیات</th></tr></thead><tbody>"+rows+"</tbody></table></div>"
+  : "<p class='muted'>درخواستی ثبت نشده است.</p>";
+}
+async function finalizeDeviceReissue(button){
+ const requestId=button&&button.dataset.requestId;
+ if(!requestId){alert("شناسه درخواست انتقال پیدا نشد.");return}
+ if(!confirm("اثبات دستگاه جدید موفق بوده است. مجوز جایگزین با همان دانش‌آموز، پایه و تاریخ پایان صادر و مجوز قبلی لغو شود؟"))return;
+ button.disabled=true;
+ try{
+  const result=await api("/api/admin/licenses/device-reissues/finalize",{method:"POST",body:JSON.stringify({requestId})});
+  alert("مجوز جایگزین با موفقیت صادر شد. شناسه مجوز جدید: "+result.replacementLicenseId);
+  await Promise.all([loadDeviceReissues(),loadLicenses()]);
+ }catch(x){alert(x.message)}
+ finally{button.disabled=false}
 }
 async function createDeviceReissue(){
  const select=document.getElementById("deviceReissueLicense"),licenseId=select.value;
@@ -147,7 +164,7 @@ document.addEventListener("click", event => {
   const target = event.target.closest("[data-action]");
   if (!target) return;
   const action = target.dataset.action;
-  const actions = { login, loadAll, logout, revokeAllSessions, searchAll, loadStudents, loadGuardianInvitations, revokeGuardianInvitation, importStudentsFile, createBulkCodesFromFile, loadCodes, createCodes, revokeCode, loadLicenses, loadDeviceReissues, createDeviceReissue, copyDeviceReissueCode, revokeLicense, loadPayments, loadAudit };
+  const actions = { login, loadAll, logout, revokeAllSessions, searchAll, loadStudents, loadGuardianInvitations, revokeGuardianInvitation, importStudentsFile, createBulkCodesFromFile, loadCodes, createCodes, revokeCode, loadLicenses, loadDeviceReissues, createDeviceReissue, copyDeviceReissueCode, finalizeDeviceReissue, revokeLicense, loadPayments, loadAudit };
   if (Object.prototype.hasOwnProperty.call(actions, action)) actions[action](target);
 });
 document.addEventListener("keydown", event => {
