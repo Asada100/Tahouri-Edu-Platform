@@ -1320,13 +1320,13 @@ async function adminRoute(request, env, url, headers) {
     } }, 201, headers);
   }
   if (path === "/api/admin/licenses" && request.method === "GET") {
-    const licenses = await listRows(env, `SELECT license_id AS licenseId, product_id AS productId,
+    const licenses = await listRows(env, `SELECT l.license_id AS licenseId, l.product_id AS productId,
       l.student_id AS studentId, l.grade_id AS gradeId, l.academic_year AS academicYear,
       l.valid_from AS validFrom, l.valid_until AS validUntil, l.installation_binding AS installationBinding,
-      l.status, l.created_at AS createdAt, l.revoked_at AS revokedAt,
+      l.status AS status, l.created_at AS createdAt, l.revoked_at AS revokedAt,
       s.full_name AS studentName, s.status AS studentStatus, s.activation_status AS activationStatus
       FROM licenses l JOIN student_accounts s ON s.student_id = l.student_id
-      ORDER BY created_at DESC LIMIT 500`);
+      ORDER BY l.created_at DESC LIMIT 500`);
     const now = Date.now();
     for (const item of licenses) {
       if (item.status === "revoked") continue;
