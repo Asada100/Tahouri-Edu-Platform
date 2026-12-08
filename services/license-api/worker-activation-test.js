@@ -105,7 +105,7 @@ async function request(worker, env, pathName, method, body, origin = "https://as
 
 async function main() {
     const migrations = db.prepare("SELECT MAX(version) AS version FROM schema_migrations").get();
-    assert.equal(Number(migrations.version), 14, "D1 migrations must create the version-14 student learning data snapshot schema.");
+    assert.equal(Number(migrations.version), 16, "D1 migrations must include PR141 and RSA-bound student progress sync schemas.");
     const learningColumns = db.prepare("PRAGMA table_info(student_learning_data_snapshots)").all().map(row => row.name);
     for (const column of ["student_id", "license_id", "payload_json", "revision", "checksum_sha256", "updated_at", "updated_by_device_type", "updated_by_installation_id"]) {
         assert(learningColumns.includes(column), "Student learning-data snapshot schema is missing " + column + ".");
