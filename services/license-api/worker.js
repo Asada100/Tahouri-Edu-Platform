@@ -190,7 +190,7 @@ async function listRows(env, sql, ...values) {
 let signingKeyPromise = null;
 let signingKeyPem = null;
 async function loadSigningKey(env) {
-  const pem = String(env.LICENSE_PRIVATE_KEY_PEM || "").trim();
+  const pem = String(env.LICENSE_PRIVATE_KEY_PEM || env.LICENSE_SIGNING_PRIVATE_KEY_PEM || "").trim();
   if (!pem || !pem.includes("-----BEGIN PRIVATE KEY-----") || !pem.includes("-----END PRIVATE KEY-----")) {
     throw Object.assign(new Error("کلید امضای مجوز در سرویس تعریف نشده است."), { status: 503 });
   }
@@ -206,7 +206,7 @@ async function loadSigningKey(env) {
 let publicKeyPromise = null;
 let publicKeyPemCache = null;
 async function loadPublicKey(env) {
-  const pem = String(env.LICENSE_PUBLIC_KEY_PEM || "").trim();
+  const pem = String(env.LICENSE_PUBLIC_KEY_PEM || env.LICENSE_SIGNING_PUBLIC_KEY_PEM || "").trim();
   if (!pem || !pem.includes("-----BEGIN PUBLIC KEY-----") || !pem.includes("-----END PUBLIC KEY-----")) {
     throw Object.assign(new Error("کلید عمومی مجوز در سرویس تعریف نشده است."), { status: 503 });
   }
