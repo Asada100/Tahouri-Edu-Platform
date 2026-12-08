@@ -1324,6 +1324,114 @@ async function syncStudentLearningData(request, env, headers) {
     checksum: payloadHash, updatedAt: nowIsoValue }, 200, headers);
 }
 
+
+function validStudentProgressSnapshot(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value) ||
+      value.schemaVersion !== 1 || typeof value.generatedAt !== "string" ||
+      !/^\d{4}-\d{2}-\d{2}T/.test(value.generatedAt) ||
+      !Number.isFinite(Date.parse(value.generatedAt)) ||
+      !value.statistics || typeof value.statistics !== "object" || Array.isArray(value.statistics) ||
+      !value.dailyLearning || typeof value.dailyLearning !== "object" || Array.isArray(value.dailyLearning)) return false;
+  for (const key of ["overall", "subjects", "chapters", "activities"]) {
+    if (!value.statistics[key] || typeof value.statistics[key] !== "object" || Array.isArray(value.statistics[key])) return false;
+  }
+  try { return new TextEncoder().encode(JSON.stringify(value)).byteLength <= 64 * 1024; }
+  catch { return false; }
+}
+
+async function studentProgressSyncChallenge(request, env, headers) {
+  if (!request.headers.get("Origin") || !allowedOrigin(request, env)) return error("مبدأ درخواست مجاز نیست.", 403, headers);
+  if (String(request.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase() !== "application/json")
+    return error("نوع محتوا باید application/json باشد.", 415, headers);
+  const body = await bodyJson(request, 16 * 1024);
+  const licenseId = bounded(body.licenseId, 128, "licenseId");
+  const studentId = validIdentifier(body.studentId, "studentId");
+  const deviceType = String(body.deviceType || "").trim().toLowerCase();
+  const installationId = validIdentifier(body.installationId, "installationId");
+  const keyFingerprint = bounded(body.keyFingerprint, 128, "keyFingerprint");
+  if (!["phone", "computer"].includes(deviceType) || !/^[a-f0-9]{64}$/.test(keyFingerprint))
+    return error("هویت دستگاه معتبر نیست.", 400, headers);
+  const row = await env.DB.prepare("SELECT s.public_key_pem AS publicKeyPem, l.student_id AS studentId, l.grade_id AS gradeId, l.status AS licenseStatus, l.valid_from AS validFrom, l.valid_until AS validUntil, a.grade_id AS studentGradeId, a.status AS studentStatus FROM license_device_slots s JOIN licenses l ON l.license_id = s.license_id JOIN student_accounts a ON a.student_id = l.student_id WHERE s.license_id = ? AND s.device_type = ? AND s.installation_id = ? AND s.key_fingerprint = ? AND s.revoked_at IS NULL")
+    .bind(licenseId, deviceType, installationId, keyFingerprint).first();
+  const now = Date.now();
+  if (!row?.publicKeyPem || row.studentId !== studentId || row.studentStatus !== "active" ||
+      row.gradeId !== row.studentGradeId || !["active", "future"].includes(row.licenseStatus) ||
+      !Number.isFinite(Date.parse(row.validFrom)) || !Number.isFinite(Date.parse(row.validUntil)) ||
+      Date.parse(row.validFrom) > now || Date.parse(row.validUntil) <= now)
+    return error("مجوز یا جایگاه فعال این دستگاه معتبر نیست.", 403, headers);
+  const proof = { purpose: "tahouri-student-progress-sync-challenge-v1",
+    licenseId, studentId, deviceType, installationId, keyFingerprint };
+  try { await verifyStoredDeviceSignature(row.publicKeyPem, body.deviceSignature, proof); }
+  catch (e) { return error(e.message, e.status || 401, headers); }
+  const challengeId = "spc_" + randomHex(24), nonce = randomHex(32);
+  const nowText = nowIso(), expiresAt = new Date(now + 5 * 60 * 1000).toISOString();
+  await env.DB.prepare("DELETE FROM student_sync_challenges WHERE expires_at < ?")
+    .bind(new Date(now - 86400000).toISOString()).run();
+  await env.DB.prepare("INSERT INTO student_sync_challenges (nonce_hash, license_id, device_key_id, expires_at, used_at, created_at, challenge_id, device_type, installation_id, key_fingerprint) VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)")
+    .bind(await sha256(nonce), licenseId, keyFingerprint, expiresAt, nowText,
+      challengeId, deviceType, installationId, keyFingerprint).run();
+  return json({ ok: true, challengeId, nonce, expiresAt }, 200, headers);
+}
+
+async function studentProgressSync(request, env, headers) {
+  if (!request.headers.get("Origin") || !allowedOrigin(request, env)) return error("مبدأ درخواست مجاز نیست.", 403, headers);
+  if (String(request.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase() !== "application/json")
+    return error("نوع محتوا باید application/json باشد.", 415, headers);
+  const body = await bodyJson(request, 96 * 1024);
+  const challengeId = bounded(body.challengeId, 160, "challengeId");
+  const nonce = bounded(body.nonce, 128, "nonce");
+  const licenseId = bounded(body.licenseId, 128, "licenseId");
+  const studentId = validIdentifier(body.studentId, "studentId");
+  const deviceType = String(body.deviceType || "").trim().toLowerCase();
+  const installationId = validIdentifier(body.installationId, "installationId");
+  const keyFingerprint = bounded(body.keyFingerprint, 128, "keyFingerprint");
+  const timestamp = Number(body.timestamp);
+  if (!["phone", "computer"].includes(deviceType) || !/^[a-f0-9]{64}$/.test(keyFingerprint) ||
+      !/^[a-f0-9]{64}$/.test(nonce) || !Number.isFinite(timestamp) ||
+      Math.abs(Date.now() - timestamp) > 5 * 60 * 1000)
+    return error("درخواست همگام‌سازی منقضی یا نامعتبر است.", 400, headers);
+  if (!validStudentProgressSnapshot(body.snapshot))
+    return error("ساختار گزارش پیشرفت معتبر نیست یا حجم آن بیش از حد مجاز است.", 400, headers);
+  const nowText = nowIso(), nonceHash = await sha256(nonce);
+  const challenge = await env.DB.prepare("SELECT challenge_id AS challengeId FROM student_sync_challenges WHERE challenge_id = ? AND nonce_hash = ? AND license_id = ? AND device_key_id = ? AND device_type = ? AND installation_id = ? AND key_fingerprint = ? AND used_at IS NULL AND expires_at > ?")
+    .bind(challengeId, nonceHash, licenseId, keyFingerprint, deviceType,
+      installationId, keyFingerprint, nowText).first();
+  if (!challenge) return error("چالش امنیتی استفاده‌شده، منقضی یا متعلق به دستگاه دیگری است.", 409, headers);
+  const device = await env.DB.prepare("SELECT s.public_key_pem AS publicKeyPem, l.student_id AS studentId, l.grade_id AS gradeId, l.status AS licenseStatus, l.valid_from AS validFrom, l.valid_until AS validUntil, a.grade_id AS studentGradeId, a.status AS studentStatus FROM license_device_slots s JOIN licenses l ON l.license_id = s.license_id JOIN student_accounts a ON a.student_id = l.student_id WHERE s.license_id = ? AND s.device_type = ? AND s.installation_id = ? AND s.key_fingerprint = ? AND s.revoked_at IS NULL")
+    .bind(licenseId, deviceType, installationId, keyFingerprint).first();
+  const now = Date.now();
+  if (!device?.publicKeyPem || device.studentId !== studentId || device.studentStatus !== "active" ||
+      device.gradeId !== device.studentGradeId || !["active", "future"].includes(device.licenseStatus) ||
+      !Number.isFinite(Date.parse(device.validFrom)) || !Number.isFinite(Date.parse(device.validUntil)) ||
+      Date.parse(device.validFrom) > now || Date.parse(device.validUntil) <= now)
+    return error("مجوز یا جایگاه فعال این دستگاه معتبر نیست.", 403, headers);
+  const proof = { purpose: "tahouri-student-progress-sync-v1", challengeId, nonce,
+    licenseId, studentId, deviceType, installationId, keyFingerprint, timestamp,
+    snapshot: body.snapshot };
+  try { await verifyStoredDeviceSignature(device.publicKeyPem, body.deviceSignature, proof); }
+  catch (e) { return error(e.message, e.status || 401, headers); }
+  const payload = JSON.stringify(body.snapshot), payloadHash = await sha256(payload);
+  const snapshotId = crypto.randomUUID(), snapshotDate = body.snapshot.generatedAt.slice(0, 10);
+  const results = await env.DB.batch([
+    env.DB.prepare("UPDATE student_sync_challenges SET used_at = ? WHERE challenge_id = ? AND nonce_hash = ? AND license_id = ? AND device_key_id = ? AND device_type = ? AND installation_id = ? AND key_fingerprint = ? AND used_at IS NULL AND expires_at > ? AND EXISTS (SELECT 1 FROM license_device_slots WHERE license_id = ? AND device_type = ? AND installation_id = ? AND key_fingerprint = ? AND revoked_at IS NULL) AND EXISTS (SELECT 1 FROM licenses WHERE license_id = ? AND student_id = ? AND status IN ('active','future') AND valid_from <= ? AND valid_until > ?)")
+      .bind(nowText, challengeId, nonceHash, licenseId, keyFingerprint, deviceType,
+        installationId, keyFingerprint, nowText, licenseId, deviceType, installationId,
+        keyFingerprint, licenseId, studentId, nowText, nowText),
+    env.DB.prepare("INSERT INTO student_progress_snapshots (snapshot_id, student_id, license_id, device_key_id, schema_version, snapshot_date, payload_json, payload_hash, created_at) SELECT ?, ?, ?, ?, 1, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM student_sync_challenges WHERE challenge_id = ? AND nonce_hash = ? AND used_at = ?) AND EXISTS (SELECT 1 FROM license_device_slots WHERE license_id = ? AND device_type = ? AND installation_id = ? AND key_fingerprint = ? AND revoked_at IS NULL) AND EXISTS (SELECT 1 FROM licenses WHERE license_id = ? AND student_id = ? AND status IN ('active','future') AND valid_from <= ? AND valid_until > ?) AND EXISTS (SELECT 1 FROM student_accounts WHERE student_id = ? AND status = 'active')")
+      .bind(snapshotId, studentId, licenseId, keyFingerprint, snapshotDate,
+        payload, payloadHash, nowText, challengeId, nonceHash, nowText, licenseId,
+        deviceType, installationId, keyFingerprint, licenseId, studentId,
+        nowText, nowText, studentId)
+  ]);
+  if (Number(results?.[0]?.meta?.changes || 0) !== 1 ||
+      Number(results?.[1]?.meta?.changes || 0) !== 1)
+    return error("وضعیت مجوز یا چالش تغییر کرده است؛ همگام‌سازی انجام نشد.", 409, headers);
+  await audit(env, "student.progress.synced", "device:" + installationId, {
+    licenseId, metadata: { studentId, snapshotId, payloadHash, deviceType, keyFingerprint }
+  });
+  return json({ ok: true, studentId, snapshotId, payloadHash, syncedAt: nowText }, 200, headers);
+}
+
 async function licenseStatus(request, env, url, headers) {
   const licenseId = String(url.searchParams.get("licenseId") || "").trim();
   if (!licenseId) return json({ ok: false, valid: false, message: "licenseId الزامی است." }, 400, headers);
@@ -1919,6 +2027,10 @@ export default {
         return await deviceBoundLicenseStatus(request, env, headers);
       if (url.pathname === "/api/learning-data/sync" && request.method === "POST")
         return await syncStudentLearningData(request, env, headers);
+      if (url.pathname === "/api/students/sync/challenge" && request.method === "POST")
+        return await studentProgressSyncChallenge(request, env, headers);
+      if (url.pathname === "/api/students/progress/sync" && request.method === "POST")
+        return await studentProgressSync(request, env, headers);
       if (url.pathname === "/api/licenses/status" && request.method === "GET")
         return await licenseStatus(request, env, url, headers);
       if (url.pathname.startsWith("/api/admin/") || url.pathname === "/api/metrics" || url.pathname === "/api/metrics/alerts")
