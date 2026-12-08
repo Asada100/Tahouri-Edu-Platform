@@ -20,12 +20,17 @@
  }
  async function identity(){
   const profile=window.ProfileManager?.get?.();
-  const envelope=window.LicenseManager?.getRemoteEntitlement?.();
-  if(!profile?.studentId||!envelope?.claims||!window.TahouriEntitlementVerifier?.verifyEnvelope)
+  const store=window.TahouriEntitlementStore;
+  if(!profile?.studentId||!store||!window.TahouriEntitlementVerifier?.verifyEnvelope)
    throw new Error("پروفایل و مجوز امضاشده برای همگام‌سازی لازم است.");
+  const envelopes=typeof store.readAll==="function"?store.readAll():[store.read?.()].filter(Boolean);
+  const grade=String(profile.grade||profile.gradeId||"");
+  const envelope=(envelopes||[]).find(item=>item?.claims&&
+   item.claims.studentId===String(profile.studentId)&&item.claims.gradeScope===grade);
+  if(!envelope)throw new Error("مجوزی برای پروفایل فعال پیدا نشد.");
   const verified=await window.TahouriEntitlementVerifier.verifyEnvelope(envelope);
   if(!verified?.valid||!verified.claims)throw new Error("مجوز دستگاه معتبر نیست.");
-  const claims=verified.claims,grade=String(profile.grade||profile.gradeId||"");
+  const claims=verified.claims;
   if(claims.studentId!==String(profile.studentId)||claims.gradeScope!==grade||
    !claims.licenseId||!claims.installationBinding||!claims.deviceType||!claims.deviceKeyFingerprint)
    throw new Error("مجوز با پروفایل یا جایگاه دستگاه مطابقت ندارد.");
