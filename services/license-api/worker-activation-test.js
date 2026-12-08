@@ -552,6 +552,11 @@ async function main() {
     assert.equal(healthBody.capabilities.licenseActivation, true);
     assert.equal(healthBody.capabilities.signedEntitlementExtension, true);
 
+    const aliasKeyEnv = { ...env, LICENSE_PRIVATE_KEY_PEM: undefined, LICENSE_PUBLIC_KEY_PEM: undefined,
+        LICENSE_SIGNING_PRIVATE_KEY_PEM: privatePem, LICENSE_SIGNING_PUBLIC_KEY_PEM: publicPem };
+    assert.equal((await request(worker, aliasKeyEnv, "/api/health", "GET")).status, 200,
+        "Worker must accept the existing Cloudflare LICENSE_SIGNING_* secret bindings.");
+
     const year = currentIranianYear();
     const code = "THR-GRADE6-" + year + "-ONE-TIME-TEST";
     const codeHash = await sha256(code);
