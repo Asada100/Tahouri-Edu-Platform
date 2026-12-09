@@ -8,7 +8,7 @@ const crypto = require("node:crypto");
 const { DatabaseSync } = require("node:sqlite");
 
 const db = new DatabaseSync(":memory:");
-for (const file of ["migrations/0001_initial_schema.sql", "migrations/0002_admin_login_attempts.sql", "migrations/0003_activation_integrity_indexes.sql", "migrations/0004_student_accounts.sql", "migrations/0005_student_activation_status.sql", "migrations/0006_one_phone_one_computer.sql", "migrations/0007_device_slot_public_keys.sql", "migrations/0008_pairing_request_identity.sql", "migrations/0009_pairing_signed_decisions.sql", "migrations/0010_pairing_entitlement_delivery.sql", "migrations/0011_device_slot_history.sql", "migrations/0012_device_revocation_challenges.sql", "migrations/0013_legacy_device_migration_challenges.sql", "migrations/0014_student_learning_data_snapshots.sql"]) {
+for (const file of ["migrations/0001_initial_schema.sql", "migrations/0002_admin_login_attempts.sql", "migrations/0003_activation_integrity_indexes.sql", "migrations/0004_student_accounts.sql", "migrations/0005_student_activation_status.sql", "migrations/0006_one_phone_one_computer.sql", "migrations/0007_device_slot_public_keys.sql", "migrations/0008_pairing_request_identity.sql", "migrations/0009_pairing_signed_decisions.sql", "migrations/0010_pairing_entitlement_delivery.sql", "migrations/0011_device_slot_history.sql", "migrations/0012_device_revocation_challenges.sql", "migrations/0013_legacy_device_migration_challenges.sql", "migrations/0014_student_learning_data_snapshots.sql", "migrations/0015_student_progress_snapshots.sql", "migrations/0016_student_sync_challenges.sql"]) {
     db.exec(fs.readFileSync(path.join(__dirname, file), "utf8"));
 }
 
@@ -105,7 +105,7 @@ async function request(worker, env, pathName, method, body, origin = "https://as
 
 async function main() {
     const migrations = db.prepare("SELECT MAX(version) AS version FROM schema_migrations").get();
-    assert.equal(Number(migrations.version), 14, "D1 migrations must create the version-14 student learning data snapshot schema.");
+    assert.equal(Number(migrations.version), 16, "D1 migrations must include PR141 and RSA-bound student progress sync schemas.");
     const learningColumns = db.prepare("PRAGMA table_info(student_learning_data_snapshots)").all().map(row => row.name);
     for (const column of ["student_id", "license_id", "payload_json", "revision", "checksum_sha256", "updated_at", "updated_by_device_type", "updated_by_installation_id"]) {
         assert(learningColumns.includes(column), "Student learning-data snapshot schema is missing " + column + ".");
@@ -552,6 +552,11 @@ async function main() {
     assert.equal(healthBody.capabilities.licenseActivation, true);
     assert.equal(healthBody.capabilities.signedEntitlementExtension, true);
 
+    const aliasKeyEnv = { ...env, LICENSE_PRIVATE_KEY_PEM: undefined, LICENSE_PUBLIC_KEY_PEM: undefined,
+        LICENSE_SIGNING_PRIVATE_KEY_PEM: privatePem, LICENSE_SIGNING_PUBLIC_KEY_PEM: publicPem };
+    assert.equal((await request(worker, aliasKeyEnv, "/api/health", "GET")).status, 200,
+        "Worker must accept the existing Cloudflare LICENSE_SIGNING_* secret bindings.");
+
     const year = currentIranianYear();
     const code = "THR-GRADE6-" + year + "-ONE-TIME-TEST";
     const codeHash = await sha256(code);
@@ -897,6 +902,88 @@ async function main() {
     const computerLearningPullBody = await computerLearningPull.json();
     assert.equal(computerLearningPullBody.revision, 1);
     assert.deepEqual(computerLearningPullBody.datasets, learningDatasets);
+    // PR141 RSA-backed progress sync: both paired slots share the same student identity.
+    const progressSnapshot = {
+        schemaVersion: 1, generatedAt: new Date().toISOString(),
+        statistics: {
+            overall: { totalActivities: 2, totalScore: 80 },
+            subjects: {}, chapters: {}, activities: {}
+        },
+        dailyLearning: { currentStreak: 1, bestStreak: 1, days: {} }
+    };
+    async function issueProgressChallenge(deviceType, installationId, fingerprint, keyPair) {
+        const proof = {
+            purpose: "tahouri-student-progress-sync-challenge-v1",
+            licenseId: stored.license_id, studentId: "student-1", deviceType,
+            installationId, keyFingerprint: fingerprint
+        };
+        return request(worker, env, "/api/students/sync/challenge", "POST", {
+            ...proof,
+            deviceSignature: crypto.sign("RSA-SHA256", Buffer.from(JSON.stringify(proof)), keyPair.privateKey).toString("base64")
+        });
+    }
+    const phoneChallengeResponse = await issueProgressChallenge("phone", "install-1", approverFingerprint, activationDevicePair);
+    assert.equal(phoneChallengeResponse.status, 200, "The bound phone must obtain a one-use progress challenge.");
+    const phoneChallenge = await phoneChallengeResponse.json();
+    const progressTimestamp = Date.now();
+    const phoneProgressProof = {
+        purpose: "tahouri-student-progress-sync-v1",
+        challengeId: phoneChallenge.challengeId, nonce: phoneChallenge.nonce,
+        licenseId: stored.license_id, studentId: "student-1", deviceType: "phone",
+        installationId: "install-1", keyFingerprint: approverFingerprint,
+        timestamp: progressTimestamp, snapshot: progressSnapshot
+    };
+    const phoneProgressSync = await request(worker, env, "/api/students/progress/sync", "POST", {
+        ...phoneProgressProof,
+        deviceSignature: crypto.sign("RSA-SHA256", Buffer.from(JSON.stringify(phoneProgressProof)),
+            activationDevicePair.privateKey).toString("base64")
+    });
+    assert.equal(phoneProgressSync.status, 200, "A valid RSA signature from the phone must append a progress snapshot.");
+    const phoneProgressBody = await phoneProgressSync.json();
+    assert.equal(phoneProgressBody.studentId, "student-1");
+    const savedProgress = db.prepare("SELECT student_id, license_id, device_key_id, payload_json FROM student_progress_snapshots WHERE snapshot_id = ?")
+        .get(phoneProgressBody.snapshotId);
+    assert.equal(savedProgress.student_id, "student-1");
+    assert.equal(savedProgress.license_id, stored.license_id);
+    assert.equal(savedProgress.device_key_id, approverFingerprint);
+    assert.equal(savedProgress.payload_json, JSON.stringify(progressSnapshot));
+    const replayProgress = await request(worker, env, "/api/students/progress/sync", "POST", {
+        ...phoneProgressProof,
+        deviceSignature: crypto.sign("RSA-SHA256", Buffer.from(JSON.stringify(phoneProgressProof)),
+            activationDevicePair.privateKey).toString("base64")
+    });
+    assert.equal(replayProgress.status, 409, "A consumed progress challenge must reject replay.");
+
+    const computerChallengeResponse = await issueProgressChallenge("computer", "install-computer-1",
+        storedPairing.requester_key_fingerprint, pairingDevicePair);
+    assert.equal(computerChallengeResponse.status, 200, "The paired computer must obtain its own progress challenge.");
+    const computerChallenge = await computerChallengeResponse.json();
+    const computerProof = {
+        ...phoneProgressProof, challengeId: computerChallenge.challengeId,
+        nonce: computerChallenge.nonce, deviceType: "computer",
+        installationId: "install-computer-1",
+        keyFingerprint: storedPairing.requester_key_fingerprint,
+        timestamp: Date.now()
+    };
+    const computerSync = await request(worker, env, "/api/students/progress/sync", "POST", {
+        ...computerProof,
+        deviceSignature: crypto.sign("RSA-SHA256", Buffer.from(JSON.stringify(computerProof)),
+            pairingDevicePair.privateKey).toString("base64")
+    });
+    assert.equal(computerSync.status, 200, "The paired computer must sync with its own RSA slot key.");
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM student_progress_snapshots WHERE student_id = ?")
+        .get("student-1").n, 2, "Both paired devices must append snapshots under the same student identity.");
+
+    const badChallengeProof = {
+        purpose: "tahouri-student-progress-sync-challenge-v1",
+        licenseId: stored.license_id, studentId: "student-1", deviceType: "phone",
+        installationId: "install-1", keyFingerprint: approverFingerprint
+    };
+    const badChallenge = await request(worker, env, "/api/students/sync/challenge", "POST", {
+        ...badChallengeProof, deviceSignature: Buffer.alloc(256, 7).toString("base64")
+    });
+    assert.equal(badChallenge.status, 401, "An invalid device signature must not obtain a challenge.");
+
 
     const crossStudentProof = { ...learningPullProof, studentId: "student-2" };
     const crossStudentRead = await request(worker, env, "/api/learning-data/sync", "POST", {

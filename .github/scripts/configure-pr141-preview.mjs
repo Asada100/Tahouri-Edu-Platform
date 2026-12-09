@@ -19,6 +19,7 @@ const absolutePath = path.resolve(configPath);
 let source = fs.readFileSync(absolutePath, "utf8");
 const replacements = [
     [/mode: "production"/g, 'mode: "pr141-isolated-test"'],
+    [/studentProgressSyncEnabled: false/g, "studentProgressSyncEnabled: true"],
     [/apiBaseUrl: "https:\/\/tahouri-license-api\.asadtahouri1986\.workers\.dev\/api"/g,
         'apiBaseUrl: "' + apiBaseUrl + '"'],
     [/publicKeyPem: "[^"]*"/g,
@@ -34,6 +35,7 @@ for (const [pattern, replacement] of replacements) {
 }
 
 if (source.includes("tahouri-license-api.asadtahouri1986.workers.dev") ||
+    !source.includes('studentProgressSyncEnabled: true') ||
     !source.includes('mode: "pr141-isolated-test"') ||
     !source.includes('apiBaseUrl: "' + apiBaseUrl + '"') ||
     !source.includes('publicKeyPem: ""')) {

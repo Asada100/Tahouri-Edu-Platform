@@ -1825,6 +1825,13 @@
             }
 
             verifiedRemoteEntitlement = claims;
+            if (window.EventManager && typeof window.EventManager.emit === "function") {
+                window.EventManager.emit("remoteEntitlementSelectionComplete", {
+                    active: true,
+                    studentId: claims.studentId,
+                    gradeId: claims.gradeScope
+                });
+            }
             return {valid:true,remote:true,entitlement:response.entitlement,license:claims,studentId};
         } catch (error) {
             console.warn("License Manager: Remote activation unavailable.", error);
