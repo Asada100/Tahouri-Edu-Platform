@@ -1829,6 +1829,14 @@
         licenseSelectionPending = false;
         if (gateElement) renderGate();
 
+        if (window.EventManager && typeof window.EventManager.emit === "function") {
+            window.EventManager.emit("remoteEntitlementSelectionComplete", {
+                active: Boolean(selected && studentId === getActiveStudentId()),
+                studentId: studentId,
+                gradeId: getProfileGrade()
+            });
+        }
+
         if (selected && studentId === getActiveStudentId()) {
             revalidateInBackground(studentId, sequence);
         }
@@ -1992,6 +2000,12 @@
     async function initialize() {
         console.log("Activation Gate: Initializing...");
 
+        if (window.EventManager && typeof window.EventManager.on === "function") {
+            window.EventManager.on("profileChanged", function () {
+                refreshActiveProfileEntitlement();
+            });
+        }
+
         const studentId = getActiveStudentId();
         const hasProfile = Boolean(studentId && getProfileGrade());
         let selected = false;
@@ -2019,6 +2033,13 @@
             console.warn("Activation Gate: Startup entitlement selection failed.", error);
             renderGate();
         } finally {
+            if (window.EventManager && typeof window.EventManager.emit === "function") {
+                window.EventManager.emit("remoteEntitlementSelectionComplete", {
+                    active: Boolean(selected && studentId === getActiveStudentId()),
+                    studentId: studentId,
+                    gradeId: getProfileGrade()
+                });
+            }
             resolveReady(true);
         }
 
