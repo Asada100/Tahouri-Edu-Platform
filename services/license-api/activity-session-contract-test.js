@@ -535,6 +535,31 @@ async function main() {
     );
     assert.equal(mismatchedRestore, false, "quiz snapshot from another activity must be rejected");
 
+    // Dashboard resume must discard the mismatched snapshot and start the
+    // selected activity through App.startActivity rather than render old data.
+    let freshStartActivity = null;
+    context.App.resolveActivityById = id => ({ id, title: id, engine: "QuizEngine" });
+    context.App.startActivity = async activity => { freshStartActivity = activity; return true; };
+    storage.set(manager.storageKey(), {
+        version: manager.VERSION,
+        schemaVersion: manager.SCHEMA_VERSION,
+        profileId: "student-A",
+        activityId: "divisibility-6",
+        activityType: "QuizEngine",
+        status: "resumable",
+        engineState: {
+            kind: "quiz",
+            activity: { id: "evenOdd", engine: "QuizEngine" },
+            state: { started: true },
+            questions: [{ text: "عدد ۸۹۱ زوج است یا فرد؟" }],
+            currentQuestion: 0
+        }
+    });
+    const mismatchResumeResult = await manager.resume("divisibility-6");
+    assert.equal(mismatchResumeResult, true, "mismatched resume falls back to a fresh activity start");
+    assert.equal(freshStartActivity && freshStartActivity.id, "divisibility-6", "fresh start uses the selected activity");
+    assert.equal(storage.has(manager.storageKey()), false, "mismatched saved session is cleared before fresh start");
+
     console.log("PASS: six engine snapshot/restore contracts, JSON serialization, and profile-scoped local session storage");
 }
 
