@@ -511,6 +511,30 @@ async function main() {
     const transferSource = read("engine/core/studentDataTransfer.js");
     assert.equal(transferSource.includes('key: "Tahouri_ActivitySession:'), false);
 
+    // A saved quiz snapshot must belong to the activity selected for resume.
+    // Reproduce the observed mismatch: destination title is divisibility, but
+    // the persisted engine payload contains even/odd questions.
+    engines.QuizEngine = {
+        activity: null, questions: [], currentQuestion: 0, state: {},
+        getQuestion() { return this.questions[this.currentQuestion] || null; }
+    };
+    context.QuizScreen = { reset() {}, show() {} };
+    const mismatchedRestore = await manager.restoreEngine(
+        { id: "divisibility-6", title: "بخش‌پذیری بر ۶", engine: "QuizEngine" },
+        {
+            activityType: "QuizEngine",
+            engineState: {
+                kind: "quiz",
+                activity: { id: "evenOdd", title: "زوج و فرد", engine: "QuizEngine" },
+                state: { started: true },
+                questions: [{ text: "عدد ۸۹۱ زوج است یا فرد؟", options: ["زوج", "فرد"] }],
+                currentQuestion: 0,
+                score: 0, correct: 0, wrong: 0
+            }
+        }
+    );
+    assert.equal(mismatchedRestore, false, "quiz snapshot from another activity must be rejected");
+
     console.log("PASS: six engine snapshot/restore contracts, JSON serialization, and profile-scoped local session storage");
 }
 
