@@ -194,7 +194,7 @@ async function main() {
     };
     assert.equal(await manager.restoreEngine(
         { id: "failed-word", engine: "WordPuzzleEngine" },
-        { activityType: "WordPuzzleEngine", engineState: { kind: "wordPuzzle" } }
+        { activityType: "WordPuzzleEngine", engineState: { kind: "wordPuzzle", activity: { id: "failed-word" } } }
     ), false, "wordPuzzle false restore is rejected");
     assert.equal(engines.WordPuzzleEngine.activity, priorWordPuzzleFields.activity, "failed wordPuzzle restore rolls back activity");
     assert.equal(engines.WordPuzzleEngine.state, priorWordPuzzleFields.state, "failed wordPuzzle restore rolls back state");
@@ -218,7 +218,7 @@ async function main() {
     await assert.rejects(
         manager.restoreEngine(
             { id: "throwing-word", engine: "WordPuzzleEngine" },
-            { activityType: "WordPuzzleEngine", engineState: { kind: "wordPuzzle" } }
+            { activityType: "WordPuzzleEngine", engineState: { kind: "wordPuzzle", activity: { id: "throwing-word" } } }
         ),
         /synthetic restore failure/
     );
@@ -419,7 +419,7 @@ async function main() {
     const priorActivityData = priorClassificationFields.activityData;
     assert.equal(await manager.restoreEngine(
         { id: "failed-classification", engine: "ClassificationEngine", classification: {} },
-        { activityType: "ClassificationEngine", engineState: { items: [{ id: "i" }], categories: [{ id: "c" }] } }
+        { activityType: "ClassificationEngine", engineState: { activity: { id: "failed-classification" }, items: [{ id: "i" }], categories: [{ id: "c" }] } }
     ), false, "classification false restore is rejected");
     assert.equal(context.ActivityManager.currentActivity, priorActivity, "failed classification restore preserves current activity");
     assert.equal(engines.ClassificationEngine.activityData, priorActivityData, "failed classification restore preserves engine activity data");
