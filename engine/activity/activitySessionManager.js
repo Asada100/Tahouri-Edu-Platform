@@ -301,6 +301,25 @@ const ActivitySessionManager = {
             return false;
         }
 
+        // If the outer session points at one activity but its saved engine
+        // payload belongs to another, discard only that invalid session and
+        // start the selected activity through the normal App entry point.
+        const snapshotActivity = session.engineState && session.engineState.activity;
+        if (snapshotActivity && snapshotActivity.id !== activity.id) {
+            console.warn("ActivitySessionManager: Mismatched activity snapshot; starting a fresh attempt.", {
+                requestedActivityId: activity.id,
+                snapshotActivityId: snapshotActivity.id
+            });
+            this.clear();
+            if (typeof App.startActivity !== "function") return false;
+            try {
+                return !!(await App.startActivity(activity));
+            } catch (error) {
+                console.error("ActivitySessionManager: Fresh activity start failed after rejecting mismatched snapshot.", error);
+                return false;
+            }
+        }
+
         // Mark the session as the active restore target before touching the
         // engine. This prevents lifecycle events from replacing it.
         this.currentSession = session;
@@ -341,6 +360,17 @@ const ActivitySessionManager = {
         const engine = this.getEngine(engineName);
 
         if (!engine || !data) return false;
+
+        // A resumable engine snapshot must belong to the activity selected by
+        // the dashboard. Otherwise its saved questions/content can be rendered
+        // under a different activity title.
+        if (data.activity && data.activity.id !== activity.id) {
+            console.warn("ActivitySessionManager: Rejecting snapshot for another activity.", {
+                requestedActivityId: activity.id,
+                snapshotActivityId: data.activity.id
+            });
+            return false;
+        }
 
         // Restore never calls engine.start(). Do not publish global activity
         // state until the engine has accepted its saved snapshot.

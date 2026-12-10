@@ -511,6 +511,43 @@ async function main() {
     const transferSource = read("engine/core/studentDataTransfer.js");
     assert.equal(transferSource.includes('key: "Tahouri_ActivitySession:'), false);
 
+    // Reproduce a saved quiz payload from a different activity.
+    const mismatchedActivity = { id: "divisibility-6", title: "بخش‌پذیری بر ۶", engine: "QuizEngine" };
+    const mismatchedSnapshot = {
+        activityType: "QuizEngine",
+        engineState: {
+            kind: "quiz",
+            activity: { id: "evenOdd", title: "زوج و فرد", engine: "QuizEngine" },
+            state: { started: true },
+            questions: [{ text: "عدد ۸۹۱ زوج است یا فرد؟", options: ["زوج", "فرد"] }],
+            currentQuestion: 0,
+            score: 0, correct: 0, wrong: 0
+        }
+    };
+    assert.equal(
+        await manager.restoreEngine(mismatchedActivity, mismatchedSnapshot),
+        false,
+        "quiz snapshot from another activity must be rejected"
+    );
+
+    // Resuming the mismatched outer session must clear it and start the
+    // selected activity through the normal application entry point.
+    let freshStartActivity = null;
+    context.App.resolveActivityById = id => ({ id, title: id, engine: "QuizEngine" });
+    context.App.startActivity = async activity => { freshStartActivity = activity; return true; };
+    storage.set(manager.storageKey(), {
+        version: manager.VERSION,
+        schemaVersion: manager.SCHEMA_VERSION,
+        profileId: "student-A",
+        activityId: "divisibility-6",
+        activityType: "QuizEngine",
+        status: "resumable",
+        engineState: mismatchedSnapshot.engineState
+    });
+    assert.equal(await manager.resume("divisibility-6"), true, "mismatched resume falls back to a fresh activity start");
+    assert.equal(freshStartActivity && freshStartActivity.id, "divisibility-6", "fresh start uses the selected activity");
+    assert.equal(storage.has(manager.storageKey()), false, "mismatched saved session is cleared before fresh start");
+
     console.log("PASS: six engine snapshot/restore contracts, JSON serialization, and profile-scoped local session storage");
 }
 
