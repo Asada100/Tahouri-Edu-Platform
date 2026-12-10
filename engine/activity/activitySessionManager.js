@@ -320,7 +320,7 @@ const ActivitySessionManager = {
         if (!snapshotActivity || snapshotActivity.id !== activity.id) {
             console.warn("ActivitySessionManager: Mismatched activity snapshot; starting a fresh attempt.", {
                 requestedActivityId: activity.id,
-                snapshotActivityId: snapshotActivity.id
+                snapshotActivityId: snapshotActivity && snapshotActivity.id || null
             });
             this.clear();
             if (typeof App.startActivity !== "function") return false;
