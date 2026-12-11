@@ -1633,11 +1633,10 @@
     }
 
 
-    function isRemoteProductionMode() {
-        return Boolean(
-            window.TahouriServiceConfig &&
-            window.TahouriServiceConfig.mode === "production"
-        );
+    function isRemoteEntitlementMode() {
+        const mode = window.TahouriServiceConfig &&
+            safeText(window.TahouriServiceConfig.mode).trim();
+        return mode === "production" || mode === "preview";
     }
 
     // =====================================
@@ -1806,7 +1805,7 @@
 
         const currentAcademicYear = String(getAcademicYear() || "");
 
-        if (!isRemoteProductionMode()) {
+        if (!isRemoteEntitlementMode()) {
             const license = getProfileLicense(normalizedStudentId, expectedGradeId);
             if (!license) {
                 return { active: false, status: "inactive", reason: "برای این پروفایل هنوز مجوزی ثبت نشده است." };
