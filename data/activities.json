@@ -491,5 +491,18 @@
     "locked": true,
     "requires": "parityDiscoveryWorkshop",
     "path": "content/grades/grade6/math/chapter1/evenOddSum"
+  },
+  {
+    "id": "numberPatternMission",
+    "title": "🕵️ مأموریت کارآگاه الگوها",
+    "grade": "grade6",
+    "subject": "math",
+    "chapter": "chapter1",
+    "type": "quiz",
+    "engine": "quiz",
+    "locked": false,
+    "requires": null,
+    "path": "content/grades/grade6/math/chapter1/numberPatternMission",
+    "group": "numberPatterns"
   }
 ]

@@ -1,0 +1,18 @@
+{
+  "id": "numberPatternMission",
+  "title": "🕵️ مأموریت کارآگاه الگوها",
+  "description": "در ۱۰ پروندهٔ عددی، قانون پنهان دنباله‌ها را کشف کن؛ از الگوهای ساده تا الگوهای چندمرحله‌ای.",
+  "grade": "grade6",
+  "subject": "math",
+  "chapter": "chapter1",
+  "engine": "quiz",
+  "version": "1.0",
+  "settings": {
+    "questionSource": "file",
+    "questions": 10,
+    "scorePerCorrect": 10,
+    "allowRetry": true,
+    "randomQuestionOrder": false
+  },
+  "instructions": "هر دنباله یک قانون دارد. با دقت به فاصلهٔ عددها و تغییرات آن‌ها نگاه کن و عدد بعدی را انتخاب کن."
+}
