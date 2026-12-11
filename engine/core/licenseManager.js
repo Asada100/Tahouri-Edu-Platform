@@ -1633,10 +1633,17 @@
     }
 
 
+    function isRemoteProductionMode() {
+        return Boolean(
+            window.TahouriServiceConfig &&
+            window.TahouriServiceConfig.mode === "production"
+        );
+    }
+
     function isRemoteEntitlementMode() {
         const mode = window.TahouriServiceConfig &&
             safeText(window.TahouriServiceConfig.mode).trim();
-        return mode === "production" || mode === "preview";
+        return isRemoteProductionMode() || mode === "preview";
     }
 
     // =====================================
