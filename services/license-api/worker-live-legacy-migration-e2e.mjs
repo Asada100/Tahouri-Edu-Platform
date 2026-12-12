@@ -7,12 +7,14 @@ const ORIGIN = "https://asada100.github.io";
 // This one-time acceptance test intentionally consumes only the dedicated synthetic
 // PR141 fixture. It does not touch production Worker or production D1.
 const FIXTURE = {
-  licenseId: "synthetic-pr141-license-acceptance-20261123",
-  studentId: "synthetic-pr141-student-acceptance-20261123",
+  // Dedicated unused legacy-keyless phone slot in the isolated PR141 D1.
+  // The complementary computer slot is already key-bound and must remain unchanged.
+  licenseId: "synthetic-license-2b15120c-7bb3-4909-b365-bade18184806",
+  studentId: "synthetic-student-72b8959b-c31c-4c3f-baf9-d57eb73a5844",
   gradeId: "grade6",
   academicYear: "1405",
   deviceType: "phone",
-  installationId: "synthetic-pr141-phone-acceptance-20261123"
+  installationId: "synthetic-legacy-phone-acceptance-20261123"
 };
 
 const password = process.env.TAHOURI_TEST_ADMIN_PASSWORD;
