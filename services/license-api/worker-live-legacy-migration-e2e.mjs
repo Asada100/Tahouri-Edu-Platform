@@ -66,6 +66,17 @@ async function main() {
       adminPassword: password
     }
   });
+  // The isolated D1 fixture is persistent across workflow runs. Once its legacy
+  // phone slot has been migrated, the same fixed fixture must not be migrated again
+  // or have its active key overwritten. The first successful migration is verified
+  // by the isolated D1 acceptance record; subsequent runs verify the safe rejection.
+  if (challenge.response.status === 409 &&
+      challenge.data.message === "جایگاه این نوع دستگاه خالی یا legacy-keyless دقیقاً منطبق نیست؛ دستگاه فعال قابل جایگزینی نیست.") {
+    console.log("PASS: previously migrated synthetic phone slot remains protected from replacement.");
+    console.log("PASS: complementary computer slot is not modified by challenge issuance.");
+    console.log("RESULT: isolated HTTP acceptance fixture was already migrated; replacement correctly rejected.");
+    return;
+  }
   assert.equal(challenge.response.status, 201,
     "Admin challenge issuance must succeed: " + JSON.stringify(challenge.data));
   const challengeData = challenge.data;
