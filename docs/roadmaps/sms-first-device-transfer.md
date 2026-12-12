@@ -792,7 +792,7 @@ Reviewed the current schema migrations, Worker enrollment/activation routes, adm
 
 **PASS — the proposed guardian-account layer can be added without changing the existing student, license, device-slot or learning-snapshot ownership model.** The safest path is additive: new account/contact/link/session/OTP tables and separately authenticated routes, while existing activation, device proof and student-data sync constraints remain intact.
 
-**Not yet implementation-ready:** the independent proof required to link an existing student to a guardian, the multiple-guardian policy, contact-loss recovery, legacy no-contact enrollment and first-activation sequence still need explicit product approval. No SQL migration, Worker route, client code, provider integration, or production resource was changed by this review.
+**Not yet implementation-ready:** the independent proof required to link an existing student to a guardian, contact-loss recovery, legacy no-contact enrollment and first-activation sequence still need explicit product approval. The two-guardian limit and separate guardian-area policy are now approved product decisions. No SQL migration, Worker route, client code, provider integration, or production resource was changed by this review.
 
 
 ## Guardian experience policy clarification (2026-12-12)
@@ -808,3 +808,68 @@ The first release should support **up to two independently authenticated guardia
 - The student learning area remains the student's experience. Guardian authentication does not silently switch the active student profile or inherit a student's device entitlement.
 
 **Implementation acceptance criteria:** two different verified guardian accounts can independently sign in and view the same linked student's report; an unlinked third account is denied; removing either link leaves the other link and all student data intact; guardian sessions cannot call student learning mutations or administrator routes; any guardian-play session, if implemented, writes only to guardian-owned progress.
+
+
+## Guardian dashboard and play-area specification (2026-12-12)
+
+### Navigation boundary
+
+The guardian account must land on a **Guardian Home** area. It must not open the student's learning dashboard, curriculum, subject/chapter/activity navigation, learning locks, or student profile context. The guardian area is a separate application mode with its own authenticated identity and navigation state.
+
+### First-release screens
+
+1. **Guardian Home**
+   - Welcome/account identity and sign-out.
+   - Linked student cards, limited to the server-authorized links for this guardian.
+   - Shortcuts to each linked student's read-only report.
+   - A separate "بازی سرپرست" entry for optional casual play.
+2. **Student Report (read-only)**
+   - Student name and grade, overall progress, completed activities, subject/chapter summaries and available learning streak/report data.
+   - Clearly identify the selected student and report update time.
+   - No buttons to start/resume student activities, change grade/year, unlock content, edit answers, or modify student profile.
+   - Report data is fetched from an authenticated guardian-report endpoint; do not trust a browser-supplied student ID without checking the active guardian link on every request.
+3. **Guardian Play**
+   - Optional casual game area launched from Guardian Home, not from the student's learning navigation.
+   - Games run under a guardian-owned identity/session and a separate guardian-play data namespace.
+   - No student grade, curriculum path, student license, student device slot, or student progress/streak/statistics is read or written as the guardian's play context.
+   - In the first release, guardian play is isolated and does not contribute to student reports, learning analytics, badges, streaks, or achievements. If a game cannot run without student learning context, do not expose it in Guardian Play until it is adapted.
+4. **Account and family access**
+   - View/update the guardian's own verified contact through re-verification.
+   - Show linked students and the status of each relationship.
+   - Provide a safe request/revoke flow for the current guardian's own link; revoking a link requires confirmation and audit. A guardian cannot add a second guardian merely by entering a student ID.
+
+### Permission matrix
+
+| Capability | Guardian | Student device | Administrator |
+|---|---|---|---|
+| View linked student's report | Read-only, linked students only | Own student view | Existing authorized admin tools |
+| Start student learning activities | No | Yes, subject to license | No implicit student session |
+| Play casual guardian games | Yes, isolated namespace | Not applicable to guardian identity | No implicit guardian session |
+| Change student grade/year/profile | No | Existing activation rules | Existing authorized admin flow |
+| Modify student progress or learning data | No | Existing device-proof sync | No direct guardian impersonation |
+| Manage own verified contacts/session | Yes, re-verify | No | Existing admin security controls |
+| Link/unlink guardian to student | Only approved, audited flow | No | Supervised recovery/approval where policy requires |
+
+### Server-side authorization requirements
+
+- Guardian APIs authenticate a guardian session independently of admin and student-device authentication.
+- The server resolves the guardian account from the session. A client-supplied guardian/account ID is never an authorization source.
+- Every report request verifies an active `account_student_links` row for the authenticated guardian and requested student; list endpoints return only linked students.
+- Report endpoints expose an explicit allowlist of aggregate/report fields. They do not return raw learning payloads, private device keys, installation identifiers, OTP/contact secrets, or unrelated student records.
+- Guardian endpoints are read-only for student data. Reject writes to progress, statistics, content locks, streaks, profile, grade, activation, license, and device slots.
+- Guardian Play storage keys and server records are scoped to guardian account/session identity, never `student_id`. A guardian game cannot call student learning-data sync as a substitute.
+- Enforce the maximum of two active guardian links per student transactionally in the database/service layer, not only in UI. Concurrent link attempts must not exceed the limit.
+- One guardian's unlink, session revocation, or contact change must not remove or weaken the other guardian's link.
+- Admin recovery is a separate audited path; an administrator must not impersonate a guardian or view guardian credentials/OTP values.
+
+### Release acceptance tests
+
+- Guardian A and Guardian B can independently access the same linked student's report; Guardian C, without a link, receives a generic denial.
+- A third active link is rejected even under concurrent requests.
+- Guardian Home never routes into the student learning dashboard or changes `ProfileManager` / `ProfileContext`.
+- Guardian Play creates and reads only guardian-scoped play data; student progress, reports, streak, statistics and snapshots remain byte-for-byte unchanged.
+- Guardian report requests cannot mutate student data; forged student IDs and revoked links are denied.
+- Removing Guardian A leaves Guardian B's access, student license, device slots and learning snapshots unchanged.
+- Existing student-device authorization and one-phone/one-computer rules continue to pass unchanged.
+
+**Scope decision:** this is an account/report/casual-play experience, not a second student learning portal. No new curriculum, student enrollment, or guardian access to the student's learning controls is included in the first release.
