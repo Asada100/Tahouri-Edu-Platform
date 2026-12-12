@@ -22,6 +22,7 @@ const profile = {
     gradeId: "grade6"
 };
 const installationId = "preview-entitlement-installation";
+values.set("Tahouri_Installation_Id_v1", installationId);
 let entitlement;
 const window = {
     ProfileManager: { get: () => profile },
