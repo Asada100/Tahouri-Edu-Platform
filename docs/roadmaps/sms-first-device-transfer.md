@@ -793,3 +793,18 @@ Reviewed the current schema migrations, Worker enrollment/activation routes, adm
 **PASS — the proposed guardian-account layer can be added without changing the existing student, license, device-slot or learning-snapshot ownership model.** The safest path is additive: new account/contact/link/session/OTP tables and separately authenticated routes, while existing activation, device proof and student-data sync constraints remain intact.
 
 **Not yet implementation-ready:** the independent proof required to link an existing student to a guardian, the multiple-guardian policy, contact-loss recovery, legacy no-contact enrollment and first-activation sequence still need explicit product approval. No SQL migration, Worker route, client code, provider integration, or production resource was changed by this review.
+
+
+## Guardian experience policy clarification (2026-12-12)
+
+The first release should support **up to two independently authenticated guardian accounts linked to one student**. Do not impose a single-primary-guardian rule as a technical limitation. Each guardian must complete the same verified linking/authorization process; knowing the student ID or sharing a phone number is not sufficient. Either linked guardian may view the student's reports and permitted progress summaries. Revoking one guardian link must not revoke the other guardian or affect the student's license, device slots, or learning data.
+
+### Separate guardian area
+
+- A guardian signs in to a dedicated guardian area/dashboard, not into the student's learning profile.
+- The guardian area provides student/profile selection (only among students linked to that guardian), report viewing, and permitted account/contact management.
+- Guardian report access is read-only in the first release. It must not expose student learning controls or allow the guardian to alter the student's progress, answers, streak, statistics, content locks, or learning history.
+- If guardians are later allowed to play activities themselves, that must use a separate adult/guardian player identity and separate progress namespace. Never write guardian activity into a student's profile or report.
+- The student learning area remains the student's experience. Guardian authentication does not silently switch the active student profile or inherit a student's device entitlement.
+
+**Implementation acceptance criteria:** two different verified guardian accounts can independently sign in and view the same linked student's report; an unlinked third account is denied; removing either link leaves the other link and all student data intact; guardian sessions cannot call student learning mutations or administrator routes; any guardian-play session, if implemented, writes only to guardian-owned progress.
