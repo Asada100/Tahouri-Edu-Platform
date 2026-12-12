@@ -137,6 +137,9 @@ jobs:
       - name: Client-to-profile activation flow test
         run: npm run client-profile-activation-test
 
+      - name: Preview remote profile entitlement status regression test
+        run: npm run client-preview-entitlement-status-test
+
       - name: Profile legacy migration handoff behavior test
         run: node profile-legacy-migration-handoff-test.js
 
