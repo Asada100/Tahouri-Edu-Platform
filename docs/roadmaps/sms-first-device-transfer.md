@@ -677,3 +677,27 @@ No schema or application change should be made until these product/security deci
 5. Does first activation enroll a guardian account and redeem the student activation code in one transaction, or are these separate verified steps?
 
 No provider was selected. No OTP schema, Worker route, UI, or migration was added. No production Pages, Worker, D1, license, or student record was changed. PR #141 remains Draft and unmerged.
+
+
+## Phase 1 policy decisions — guardian account model (2026-12-12)
+
+### Confirmed product decisions
+
+The project owner confirmed the following model for Phase 1:
+
+1. **Account holder:** the parent or legal guardian is the default account holder. A student may hold an account only where age and applicable policy make that appropriate; this is not the default enrollment path.
+2. **Family relationship:** one guardian account may manage multiple student profiles and their separately assigned licenses.
+3. **Contact ownership:** the verified phone/email belongs to the guardian account, not to an individual student. A shared family phone is verified once at account level and may authorize access to the linked student profiles, subject to server-side account authentication and student selection.
+4. **Data separation:** sharing a guardian account never merges student IDs, licenses, grades, academic years, progress, or learning history.
+
+### Safe defaults proposed for the remaining decisions
+
+These are planning defaults, not authorization to implement or change production:
+
+- **Existing records without a verified contact:** retain administrator-assisted enrollment. Do not attach an unverified phone or block access to existing records merely because SMS is unavailable. Offer email verification where available; otherwise require a documented school-assisted identity check before linking a guardian account.
+- **Lost phone / number change:** require verification through another already-verified account contact where available. If none is available, use an independently verified school/administrator recovery process with an auditable approval; never allow possession of a new number alone to take over an account.
+- **First activation:** keep guardian-account verification and student activation-code redemption as separate server-authorized steps. Link the student/license only after both checks succeed; make retries idempotent so an interrupted flow cannot consume or duplicate an activation.
+
+### Implementation gate
+
+The guardian-owned, multi-student account model is approved. The three safe defaults above remain proposed until explicitly confirmed. No OTP schema, Worker route, SMS provider integration, enrollment migration, or production change is authorized by this documentation decision.
