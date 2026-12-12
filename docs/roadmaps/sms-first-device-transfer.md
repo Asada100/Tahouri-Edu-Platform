@@ -701,3 +701,55 @@ These are planning defaults, not authorization to implement or change production
 ### Implementation gate
 
 The guardian-owned, multi-student account model is approved. The three safe defaults above remain proposed until explicitly confirmed. No OTP schema, Worker route, SMS provider integration, enrollment migration, or production change is authorized by this documentation decision.
+
+
+## Phase 1 — proposed guardian account data model (2026-12-12)
+
+This is a logical schema proposal only. It is intentionally not a SQL migration and does not authorize runtime or production changes.
+
+### Proposed entities and ownership
+
+| Entity | Purpose | Important rules |
+|---|---|---|
+| `guardian_accounts` | Stable login/account identity | Independent of student ID and license ID; default account type is guardian |
+| `account_contacts` | Email and phone owned by an account | Stores normalized value, contact type, verification timestamp and status; never duplicates contact fields on student rows |
+| `account_student_links` | Connects an account to student records | One account can link to many students; each student retains its own identity and learning data |
+| `account_sessions` | Authenticated guardian sessions | Separate from administrator sessions; revocable and expiring |
+| `otp_challenges` | One-time email/SMS verification and recovery challenges | Stores only a keyed OTP hash, purpose, expiry, attempt count and consumption state; never plaintext OTP |
+
+### Relationships
+
+- `guardian_accounts 1 → many account_contacts`
+- `guardian_accounts many ↔ many student_accounts`, through `account_student_links`
+- `student_accounts 1 → many licenses` remains unchanged.
+- Existing device slots remain attached to licenses, not guardian accounts.
+- Learning-data snapshots remain student-scoped. Account linking must not rewrite their owner or payload.
+
+### Constraints and security rules
+
+1. A verified email or phone must resolve to at most one guardian account. Enforce uniqueness at the database layer for verified contacts, not only in UI code.
+2. A shared family phone is stored once for the guardian account and can authorize selection among that account's linked students; it is not copied into each student record.
+3. Link creation, removal and account recovery require authenticated authorization and redacted audit events.
+4. OTP challenges are purpose-bound (registration, contact verification, recovery, or device transfer); a code issued for one purpose cannot be reused for another.
+5. Sessions and OTP challenges must be rate-limited, expiring, revocable and safe under concurrent requests.
+6. Student IDs, license IDs, grade/year and device identity are never derived from a phone number. Resolve them from server-side relationships and activation-code redemption.
+7. Do not cascade-delete student records, licenses or learning data when an account/contact link is removed. Account closure and student-record retention require a separate policy.
+8. Preserve current admin-created student records. Account linking is an explicit enrollment operation, not an automatic migration based on matching names or phone numbers.
+
+### Migration sequence — proposed
+
+1. Add account/contact/link/session/OTP tables without altering existing student or license rows.
+2. Add authenticated account and contact-verification endpoints using a mock delivery adapter in CI.
+3. Add a controlled linking operation for existing admin-created student records.
+4. Add account-aware client screens and student selection only after server authorization is tested.
+5. Introduce SMS/email delivery adapters after provider and enrollment policies are approved.
+
+### Not yet approved for implementation
+
+- Final handling of existing students with no verified contact.
+- Recovery when every previously verified contact is unavailable.
+- Whether first activation and account enrollment are separate user journeys or one orchestrated flow.
+- Exact contact normalization and country-specific phone validation.
+- Retention/deletion rules for guardian accounts and contact history.
+
+Acceptance for this design phase: schema review must confirm the ownership boundaries, uniqueness constraints, audit requirements and migration compatibility before any SQL migration is written.
