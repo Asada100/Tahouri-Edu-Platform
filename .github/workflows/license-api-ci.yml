@@ -111,6 +111,16 @@ jobs:
       - name: Client-to-Worker legacy migration end-to-end test
         run: npm run client-worker-migration-e2e-test
 
+      - name: Isolated Cloudflare Worker legacy migration HTTP acceptance
+        if: ${{ secrets.TAHOURI_TEST_ADMIN_PASSWORD != '' }}
+        env:
+          TAHOURI_TEST_ADMIN_PASSWORD: ${{ secrets.TAHOURI_TEST_ADMIN_PASSWORD }}
+        run: node worker-live-legacy-migration-e2e.mjs
+
+      - name: Report skipped isolated Worker HTTP acceptance
+        if: ${{ secrets.TAHOURI_TEST_ADMIN_PASSWORD == '' }}
+        run: echo "SKIP: TAHOURI_TEST_ADMIN_PASSWORD repository secret is not configured."
+
       - name: Pairing result UI regression test
         run: node license-screen-pairing-ui-test.js
 
