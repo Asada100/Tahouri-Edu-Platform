@@ -12,6 +12,7 @@ const COOKIE_NAME = "tahouri_admin_session";
 const PRODUCT_ID = "tahouri-edu";
 const MAX_BODY_BYTES = 64 * 1024;
 const OFFLINE_LEASE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const STUDENT_IDENTITY_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
 function json(data, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(data), {
@@ -1180,6 +1181,123 @@ async function deviceBoundLicenseStatus(request, env, headers) {
   return json({ ok: true, valid: true, entitlement }, 200, headers);
 }
 
+
+function identityBearer(request) {
+  const value = String(request.headers.get("Authorization") || "");
+  const match = value.match(/^Bearer\\s+([a-f0-9]{64})$/i);
+  return match ? match[1] : "";
+}
+async function requireStudentIdentity(request, env) {
+  const token = identityBearer(request);
+  if (!token) return null;
+  const sessionHash = await sha256(token);
+  const row = await env.DB.prepare(`SELECT s.student_id AS studentId, a.full_name AS fullName,
+      a.grade_id AS gradeId, a.status AS status
+    FROM student_auth_sessions s
+    JOIN student_accounts a ON a.student_id = s.student_id
+    WHERE s.session_hash = ? AND s.revoked_at IS NULL AND s.expires_at > ?`)
+    .bind(sessionHash, Date.now()).first();
+  return row && row.status === "active" ? row : null;
+}
+async function studentGoogleLogin(request, env, headers) {
+  if (!request.headers.get("Origin") || !allowedOrigin(request, env)) return error("مبدأ درخواست مجاز نیست.", 403, headers);
+  if (!env.GOOGLE_CLIENT_ID) return error("ورود گوگل هنوز برای این محیط پیکربندی نشده است.", 503, headers);
+  const body = await bodyJson(request, 16 * 1024);
+  const credential = bounded(body.credential, 8192, "Google credential");
+  const verifyUrl = "https://oauth2.googleapis.com/tokeninfo?id_token=" + encodeURIComponent(credential);
+  const response = await fetch(verifyUrl, { method: "GET", headers: { "accept": "application/json" } });
+  if (!response.ok) return error("تأیید هویت گوگل ناموفق بود؛ دوباره تلاش کنید.", 401, headers);
+  const claims = await response.json().catch(() => null);
+  const issuer = String(claims?.iss || "");
+  const expiresAt = Number(claims?.exp || 0) * 1000;
+  if (!claims || claims.aud !== env.GOOGLE_CLIENT_ID ||
+      !["accounts.google.com", "https://accounts.google.com"].includes(issuer) ||
+      !claims.sub || !claims.email || String(claims.email_verified) !== "true" ||
+      !Number.isFinite(expiresAt) || expiresAt <= Date.now()) {
+    return error("توکن گوگل معتبر یا تأییدشده نیست.", 401, headers);
+  }
+  const subject = bounded(claims.sub, 255, "Google subject");
+  const email = String(claims.email).trim().toLowerCase();
+  let identity = await env.DB.prepare(`SELECT i.student_id AS studentId, a.full_name AS fullName,
+      a.grade_id AS gradeId, a.status AS status
+    FROM student_auth_identities i JOIN student_accounts a ON a.student_id = i.student_id
+    WHERE i.provider = 'google' AND i.provider_subject = ?`).bind(subject).first();
+  if (!identity) {
+    const gradeId = String(body.gradeId || "").trim();
+    const fullName = String(body.fullName || claims.name || email.split("@")[0]).trim();
+    if (!/^grade[1-6]$/.test(gradeId)) return json({ ok:false, code:"profile_details_required",
+      message:"برای ساخت نخستین پروفایل، پایهٔ دانش‌آموز را مشخص کنید.", profile:{ fullName, email } }, 422, headers);
+    if (!fullName || fullName.length > 120) return error("نام دانش‌آموز معتبر نیست.", 400, headers);
+    const studentId = "stu_" + randomHex(16);
+    const now = nowIso();
+    await env.DB.batch([
+      env.DB.prepare(`INSERT INTO student_accounts(student_id, full_name, grade_id, status, created_at, updated_at)
+        VALUES (?, ?, ?, 'active', ?, ?)`).bind(studentId, fullName, gradeId, now, now),
+      env.DB.prepare(`INSERT INTO student_auth_identities(identity_id, student_id, provider, provider_subject,
+        verified_email, verified_at, created_at, updated_at)
+        VALUES (?, ?, 'google', ?, ?, ?, ?, ?)`)
+        .bind("ident_" + randomHex(16), studentId, subject, email, now, now, now)
+    ]);
+    identity = { studentId, fullName, gradeId, status:"active" };
+  }
+  if (identity.status !== "active") return error("این پروفایل در حال حاضر غیرفعال است.", 403, headers);
+  const sessionToken = randomHex(32);
+  const sessionHash = await sha256(sessionToken);
+  const expiresAt = Date.now() + STUDENT_IDENTITY_SESSION_TTL_MS;
+  await env.DB.prepare(`INSERT INTO student_auth_sessions(session_hash, student_id, created_at, expires_at)
+    VALUES (?, ?, ?, ?)`).bind(sessionHash, identity.studentId, nowIso(), expiresAt).run();
+  return json({ ok:true, sessionToken, expiresAt: new Date(expiresAt).toISOString(),
+    profile:{ studentId:identity.studentId, name:identity.fullName, grade:identity.gradeId },
+    provider:"google" }, 200, headers);
+}
+async function studentIdentityMe(request, env, headers) {
+  const identity = await requireStudentIdentity(request, env);
+  if (!identity) return error("نشست ورود معتبر نیست؛ دوباره وارد شوید.", 401, headers);
+  return json({ ok:true, profile:{ studentId:identity.studentId, name:identity.fullName, grade:identity.gradeId } }, 200, headers);
+}
+async function studentIdentityLogout(request, env, headers) {
+  const token = identityBearer(request);
+  if (token) await env.DB.prepare("UPDATE student_auth_sessions SET revoked_at = ? WHERE session_hash = ? AND revoked_at IS NULL")
+    .bind(nowIso(), await sha256(token)).run();
+  return json({ ok:true }, 200, headers);
+}
+async function studentIdentityLearningData(request, env, headers) {
+  const identity = await requireStudentIdentity(request, env);
+  if (!identity) return error("نشست ورود معتبر نیست؛ دوباره وارد شوید.", 401, headers);
+  if (request.method === "GET") {
+    const row = await env.DB.prepare("SELECT payload_json, revision, checksum_sha256, updated_at FROM student_identity_learning_snapshots WHERE student_id = ?")
+      .bind(identity.studentId).first();
+    if (!row) return json({ ok:true, revision:0, datasets:null, updatedAt:null }, 200, headers);
+    let datasets;
+    try { datasets = JSON.parse(row.payload_json); } catch { return error("نسخهٔ ذخیره‌شدهٔ اطلاعات یادگیری قابل خواندن نیست.", 500, headers); }
+    return json({ ok:true, revision:Number(row.revision), checksum:row.checksum_sha256, updatedAt:row.updated_at, datasets }, 200, headers);
+  }
+  if (request.method !== "PUT") return error("روش درخواست پشتیبانی نمی‌شود.", 405, headers);
+  const body = await bodyJson(request, 256 * 1024);
+  const expectedRevision = Number(body.expectedRevision);
+  const datasets = body.datasets;
+  const keys = ["progress","statistics","contentLocks","parityProgression","dailyStreak","notifications","spellingPerformance","questionPerformance"];
+  if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0 || !datasets ||
+      typeof datasets !== "object" || Array.isArray(datasets) ||
+      Object.keys(datasets).length !== keys.length || keys.some(k => !Object.prototype.hasOwnProperty.call(datasets,k)) ||
+      keys.some(k => !datasets[k] || typeof datasets[k] !== "object" || Array.isArray(datasets[k]))) {
+    return error("بستهٔ اطلاعات یادگیری کامل یا معتبر نیست.", 400, headers);
+  }
+  const serialized = JSON.stringify(datasets);
+  if (new TextEncoder().encode(serialized).byteLength > 192 * 1024) return error("حجم اطلاعات یادگیری بیش از حد مجاز است.", 413, headers);
+  const checksum = await sha256(serialized);
+  const nextRevision = expectedRevision + 1;
+  const now = nowIso();
+  const result = await env.DB.prepare(`INSERT INTO student_identity_learning_snapshots
+    (student_id, payload_json, revision, checksum_sha256, updated_at)
+    SELECT ?, ?, ?, ?, ? WHERE COALESCE((SELECT revision FROM student_identity_learning_snapshots WHERE student_id = ?), 0) = ?
+    ON CONFLICT(student_id) DO UPDATE SET payload_json=excluded.payload_json, revision=excluded.revision,
+      checksum_sha256=excluded.checksum_sha256, updated_at=excluded.updated_at`)
+    .bind(identity.studentId, serialized, nextRevision, checksum, now, identity.studentId, expectedRevision).run();
+  if (!Number(result.meta?.changes || 0)) return error("اطلاعات روی دستگاه دیگری تغییر کرده است؛ ابتدا نسخهٔ تازه را دریافت کنید.", 409, headers);
+  return json({ ok:true, revision:nextRevision, checksum, updatedAt:now }, 200, headers);
+}
+
 async function syncStudentLearningData(request, env, headers) {
   if (!request.headers.get("Origin") || !allowedOrigin(request, env)) {
     return error("مبدأ درخواست مجاز نیست.", 403, headers);
@@ -1874,7 +1992,7 @@ export default {
         if (!allowedOrigin(request, env)) return new Response(null, { status: 403 });
         return new Response(null, { status: 204, headers: { ...headers,
           "access-control-allow-methods": "GET,POST,OPTIONS",
-          "access-control-allow-headers": "Content-Type",
+          "access-control-allow-headers": "Content-Type, Authorization",
           "access-control-max-age": "600" } });
       }
       if (url.pathname === "/api/public-key" && request.method === "GET") {
@@ -1884,6 +2002,14 @@ export default {
       }
       if (url.pathname === "/api/health" && request.method === "GET")
         return await health(env, headers, requestId);
+      if (url.pathname === "/api/identity/google" && request.method === "POST")
+        return await studentGoogleLogin(request, env, headers);
+      if (url.pathname === "/api/identity/me" && request.method === "GET")
+        return await studentIdentityMe(request, env, headers);
+      if (url.pathname === "/api/identity/logout" && request.method === "POST")
+        return await studentIdentityLogout(request, env, headers);
+      if (url.pathname === "/api/identity/learning-data" && ["GET","PUT"].includes(request.method))
+        return await studentIdentityLearningData(request, env, headers);
       if (url.pathname === "/api/students/register")
         return json({ ok: false, code: "enrollment_requires_admin",
           message: "ثبت عمومی پروفایل غیرفعال است؛ ورود پروفایل باید از پنل مدیریت انجام شود." }, 410, headers);
