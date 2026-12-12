@@ -27,40 +27,13 @@ const ProfileScreen = {
         if (!profile) {
             app.innerHTML = `
 <div class="screen profile-screen">
-    <h1>👤 پروفایل</h1>
-    <p>هنوز پروفایلی ایجاد نشده است.</p>
-    <button id="createFirstProfileBtn" type="button">
-        ➕ ایجاد پروفایل
-    </button>
-    <hr>
-    <section class="profile-import-panel">
-        <h2>🗂 پشتیبان کامل اطلاعات یادگیری</h2>
-        <p>پیشرفت، ستاره‌ها، آمار، قفل‌ها، استمرار روزانه، اعلان‌ها، سوابق املا، عملکرد پرسش‌ها و تنظیمات پروفایل‌ها منتقل می‌شوند. مجوز و شناسهٔ دستگاه منتقل نمی‌شوند.</p>
-        <button id="studentDataExportBtn" type="button">دانلود پشتیبان کامل</button>
-        <input id="studentDataImportFile" type="file" accept=".json,application/json">
-        <button id="studentDataImportBtn" type="button">بازیابی پشتیبان کامل</button>
-        <p id="studentDataTransferMessage" aria-live="polite"></p>
-    </section>
-    <h2>ورود فهرست هویتی پروفایل‌ها</h2>
-    <p>این گزینه فقط شناسه، نام و پایه را وارد می‌کند و جایگزین پشتیبان کامل نیست.</p>
-    <input id="profileImportFile" type="file" accept=".json,application/json">
-    <button id="profileImportBtn" type="button">واردکردن فایل پروفایل</button>
-    <p id="profileImportMessage" aria-live="polite"></p>
-</div>
-            `;
-
-            document.getElementById("createFirstProfileBtn").onclick = function () {
-                ProfileScreen.showCreate();
-            };
-            document.getElementById("profileImportBtn").onclick = function () {
-                ProfileScreen.importProfilesFromFile();
-            };
-            document.getElementById("studentDataExportBtn").onclick = function () {
-                ProfileScreen.exportStudentLearningData();
-            };
-            document.getElementById("studentDataImportBtn").onclick = function () {
-                ProfileScreen.importStudentLearningDataFromFile();
-            };
+    <h1>👤 پروفایل دانش‌آموز</h1>
+    <p>برای ورود و بازیابی خودکار پروفایل، با حساب گوگل دانش‌آموز وارد شوید.</p>
+    <div id="studentIdentityLogin"></div>
+</div>`;
+            if (window.TahouriStudentIdentity) {
+                window.TahouriStudentIdentity.mount(document.getElementById("studentIdentityLogin"));
+            }
             return;
         }
 

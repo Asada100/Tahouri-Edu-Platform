@@ -212,6 +212,11 @@
             !/^grade[1-6]$/.test(String(profile.grade || ""))) {
             throw new Error("پروفایل فعال برای همگام‌سازی معتبر نیست.");
         }
+        if (window.TahouriStudentIdentity &&
+            typeof window.TahouriStudentIdentity.isAuthenticated === "function" &&
+            window.TahouriStudentIdentity.isAuthenticated()) {
+            return { profile, studentId:profile.studentId, gradeId:profile.grade, identity:true };
+        }
         if (!window.LicenseManager ||
             typeof window.LicenseManager.hasValidRemoteEntitlement !== "function" ||
             !window.LicenseManager.hasValidRemoteEntitlement(profile.grade)) {
@@ -240,6 +245,9 @@
     }
 
     async function call(action, context, revision, datasets) {
+        if (context.identity && window.TahouriStudentIdentity) {
+            return window.TahouriStudentIdentity.syncLearningData(action, revision, datasets);
+        }
         return window.TahouriLicenseClient.syncLearningData({
             action,
             licenseId: context.licenseId,

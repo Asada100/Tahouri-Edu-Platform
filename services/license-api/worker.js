@@ -1184,7 +1184,7 @@ async function deviceBoundLicenseStatus(request, env, headers) {
 
 function identityBearer(request) {
   const value = String(request.headers.get("Authorization") || "");
-  const match = value.match(/^Bearer\\s+([a-f0-9]{64})$/i);
+  const match = value.match(/^Bearer\s+([a-f0-9]{64})$/i);
   return match ? match[1] : "";
 }
 async function requireStudentIdentity(request, env) {
@@ -2002,6 +2002,8 @@ export default {
       }
       if (url.pathname === "/api/health" && request.method === "GET")
         return await health(env, headers, requestId);
+      if (url.pathname === "/api/identity/config" && request.method === "GET")
+        return json({ ok:true, googleClientId:String(env.GOOGLE_CLIENT_ID || "") }, 200, headers);
       if (url.pathname === "/api/identity/google" && request.method === "POST")
         return await studentGoogleLogin(request, env, headers);
       if (url.pathname === "/api/identity/me" && request.method === "GET")
