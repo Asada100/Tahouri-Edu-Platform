@@ -39,6 +39,8 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-24.04
+    env:
+      TAHOURI_TEST_ADMIN_PASSWORD: ${{ secrets.TAHOURI_TEST_ADMIN_PASSWORD }}
     timeout-minutes: 30
     defaults:
       run:
@@ -112,13 +114,13 @@ jobs:
         run: npm run client-worker-migration-e2e-test
 
       - name: Isolated Cloudflare Worker legacy migration HTTP acceptance
-        if: ${{ secrets.TAHOURI_TEST_ADMIN_PASSWORD != '' }}
+        if: ${{ env.TAHOURI_TEST_ADMIN_PASSWORD != '' }}
         env:
           TAHOURI_TEST_ADMIN_PASSWORD: ${{ secrets.TAHOURI_TEST_ADMIN_PASSWORD }}
         run: node worker-live-legacy-migration-e2e.mjs
 
       - name: Report skipped isolated Worker HTTP acceptance
-        if: ${{ secrets.TAHOURI_TEST_ADMIN_PASSWORD == '' }}
+        if: ${{ env.TAHOURI_TEST_ADMIN_PASSWORD == '' }}
         run: echo "SKIP: TAHOURI_TEST_ADMIN_PASSWORD repository secret is not configured."
 
       - name: Pairing result UI regression test
