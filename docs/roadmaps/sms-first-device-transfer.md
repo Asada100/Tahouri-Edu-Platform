@@ -633,3 +633,47 @@ At commit `40cf96e3f0597f9b76d6114cf4e143d1626c5c63`, License API CI run [454813
 - Content-lock ownership-safety regression and the existing license/profile safety suites.
 
 The physical phone + Windows acceptance test against the isolated Preview/D1 is still outstanding. CI success is not a substitute for that real-device test. PR #141 remains Draft and unmerged.
+
+
+
+## Phase 0 — complete contact/account schema and enrollment-path audit (2026-12-12)
+
+This is a source-level inventory of the current PR head `62ee4ca9c94c520d3ef0d2a5bda1012637199646`. It does not alter runtime behavior or infer that a phone number exists outside the inspected application/database paths.
+
+### Database findings — migrations 0001 through 0014
+
+Reviewed every SQL migration currently present in `services/license-api/migrations/`:
+
+- `student_accounts` is the only student identity registry. Its defined fields are student ID, full name, grade, status, activation status, and created/updated timestamps.
+- No guardian/user account table or account-to-student relationship table exists.
+- No email/phone contact table, phone column, normalized contact value, contact verification metadata, or OTP challenge/delivery table exists.
+- No database uniqueness or lookup policy for guardian contact methods exists.
+- Licenses and activation codes are linked to student IDs; device slots are linked to licenses and device class. Neither relationship establishes a guardian identity or verified phone ownership.
+- The current migrations include device pairing, signed device decisions, slot history, revocation challenges, legacy migration challenges, and student learning-data snapshots. None implements SMS or account authentication.
+
+### Enrollment and profile-import findings
+
+- Public `POST /api/students/register` is explicitly disabled by the Worker and returns HTTP 410 with `enrollment_requires_admin`.
+- Student records are currently created/imported through authenticated admin routes `POST /api/admin/students` and `POST /api/admin/students/import`. The import writes only student ID, full name, grade, status, activation status, and timestamps, plus a minimal audit event.
+- The admin UI imports the existing Tahouri profile-list JSON. It does not collect or verify parent/student email or phone contacts.
+- The client `ProfileManager` stores local student profiles (student ID, name, grade, creation time, settings). It is not an authenticated guardian account and contains no verified contact ownership.
+- The customer-facing legacy device migration UI accepts a one-time transfer code, but issuance remains administrator-supervised. This is not an OTP/SMS flow and does not authenticate a guardian account.
+- The reviewed client license API exposes legacy transfer-code claiming and device pairing methods; no SMS send/verify or account-contact OTP methods were found.
+
+### Phase 0 inventory conclusion
+
+<text>PASS — the existing account/contact schema and enrollment/import paths have been inventoried for the current migrations and reviewed application paths. There is no existing verified guardian phone model that can safely be reused for SMS-first transfer.</text>
+
+This closes the specific outstanding schema/enrollment inventory item recorded in the earlier Phase 0 notes. It does **not** close all of Phase 0: the full multi-profile learning-data round-trip and legacy-data ownership recovery work described above remains outstanding.
+
+### Required decisions before Phase 1 schema design
+
+No schema or application change should be made until these product/security decisions are confirmed:
+
+1. Is the account holder the parent/guardian by default, the student when age-appropriate, or either according to an explicit account type?
+2. May one verified guardian phone control multiple student profiles and licenses? The roadmap currently assumes yes, but the account ownership and authorization model must make that explicit.
+3. What is the enrollment path for existing records with no verified contact method, including families without SMS access?
+4. Who may authorize a phone-number change or recovery when the old number is unavailable, and what independent evidence is accepted?
+5. Does first activation enroll a guardian account and redeem the student activation code in one transaction, or are these separate verified steps?
+
+No provider was selected. No OTP schema, Worker route, UI, or migration was added. No production Pages, Worker, D1, license, or student record was changed. PR #141 remains Draft and unmerged.
