@@ -62,6 +62,9 @@ async function main() {
             gradeScope: "grade6",
             academicYear: currentAcademicYear,
             installationBinding: installationId,
+            deviceSlotId: "a".repeat(64),
+            revocationEpoch: 1,
+            offlineLeaseExpiresAt: new Date(now + 86400000).toISOString(),
             validFrom: new Date(now - 60000).toISOString(),
             validUntil: new Date(now + 86400000).toISOString()
         },
