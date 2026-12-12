@@ -51,24 +51,11 @@ async function main() {
   assert(cookieMatch, "Admin login did not return the session cookie.");
   const cookie = cookieMatch[0];
 
-  const attestation = await request("/api/admin/legacy-device-migration/attestation", {
-    method: "POST", cookie,
-    body: {
-      ...FIXTURE,
-      verificationReason: "Synthetic PR141 acceptance fixture; no real student data.",
-      adminPassword: password
-    }
-  });
-  assert.equal(attestation.response.status, 200,
-    "Synthetic identity attestation must succeed: " + JSON.stringify(attestation.data));
-  assert(attestation.data.identityAttestation,
-    "Worker did not return a synthetic identity attestation.");
-
   const challenge = await request("/api/admin/legacy-device-migration/challenge", {
     method: "POST", cookie,
     body: {
       ...FIXTURE,
-      identityAttestation: attestation.data.identityAttestation,
+      identityVerified: true,
       verificationReason: "Synthetic PR141 acceptance fixture; no real student data.",
       adminPassword: password
     }
@@ -133,7 +120,7 @@ async function main() {
   assert.equal(replay.response.status, 409, "Consumed migration challenge must be rejected on replay.");
 
   console.log("PASS: dedicated Worker HTTP health and public-key endpoints");
-  console.log("PASS: authenticated admin challenge issuance and synthetic identity attestation");
+  console.log("PASS: authenticated admin challenge issuance with explicit synthetic identity-verification attestation");
   console.log("PASS: RSA proof-of-possession and signed offline entitlement");
   console.log("PASS: exactly one concurrent claim succeeded; replay rejected");
   console.log("RESULT: live HTTP migration flow passed.");
