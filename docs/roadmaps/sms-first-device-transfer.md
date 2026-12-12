@@ -753,3 +753,43 @@ This is a logical schema proposal only. It is intentionally not a SQL migration 
 - Retention/deletion rules for guardian accounts and contact history.
 
 Acceptance for this design phase: schema review must confirm the ownership boundaries, uniqueness constraints, audit requirements and migration compatibility before any SQL migration is written.
+
+
+## Phase 1 compatibility and security review (2026-12-12)
+
+Reviewed the current schema migrations, Worker enrollment/activation routes, administrator authentication, device pairing, and student learning-data synchronization at PR head `ef0fa1f173ec4f317470388c8ed8ec3b72727ac3`.
+
+### Compatibility findings
+
+1. **Student records remain the canonical student identity.** Migration 0004 creates `student_accounts`; activation codes and licenses are already bound to `student_id`. The guardian account must not replace or re-key those records.
+2. **License/device ownership is already student-scoped.** Device slots are attached to `license_id`, and each license belongs to one `student_id`. Keep the one-phone/one-computer constraints unchanged; do not move slots to the guardian account.
+3. **Learning data is student-scoped.** Migration 0014 stores one snapshot per `student_id`, with the license and device that last updated it. Guardian linking must not rewrite snapshot ownership, revision, checksum, or payload.
+4. **Existing enrollment is administrator-controlled.** Public `POST /api/students/register` is disabled; the authenticated admin import creates student records. The first guardian-linking path must work with these existing records and must not silently create duplicate students.
+5. **Administrator authentication is not reusable as customer authentication.** The current `admin_sessions` and `requireAdmin` protect administrator routes only. Guardian accounts require separate credentials/OTP challenges, session storage, cookies, revocation and rate limits. Never grant a guardian access to admin endpoints.
+6. **Current device sync is device-proof based, not guardian-session based.** The learning-data sync endpoint verifies the bound device key and exact license/student relationship. Preserve this independent device authorization; a guardian session must not bypass device proof or widen a device's student scope.
+7. **Migration numbering:** schema version 14 is the current latest migration in this branch. Any future account schema should be introduced as a new forward-only migration (next version 15), after the schema and product decisions are approved. Do not edit or replay migrations 0001–0014 against existing databases.
+
+### Required schema guardrails for a future migration
+
+- `guardian_accounts`: opaque account ID, account status/type, created/updated timestamps; no student ID as its primary identity.
+- `account_contacts`: account ID, contact type (`email` or `phone`), normalized value, verification timestamp/status, created/updated timestamps. Store no OTP plaintext.
+- Enforce global uniqueness for **verified** normalized contacts with a database unique partial index on (contact type, normalized value) where verified. A contact awaiting verification must not reserve an account identity.
+- `account_student_links`: account ID, student ID, relationship/role, link status, source/actor, created/revoked timestamps; unique active account/student pair. Every link must reference an existing student record.
+- `guardian_sessions`: separate from `admin_sessions`; store only a hash of a high-entropy session token, with expiry, revocation and creation metadata.
+- `otp_challenges`: purpose-bound, account/contact-bound challenge; store only a keyed OTP hash, expiry, attempt count, consumed timestamp and rate-limit metadata. Never store or log the code itself.
+- Add foreign keys and indexes for account/contact/link/session lookups. Keep account deletion/revocation from cascading into student records, licenses, device slots or learning snapshots.
+- All public account lookup and OTP responses must avoid account enumeration. All account-link, contact-change and recovery mutations must be authorized, atomic, rate-limited and audited with sensitive values redacted.
+
+### Link authorization policy
+
+- An account may manage multiple student profiles.
+- Creating the first guardian link to an existing student requires verified account contact plus an independent authorization step tied to the school's existing student record; matching a name, grade, student ID supplied by the browser, or possession of a device is not sufficient proof by itself.
+- Do not let a newly verified phone claim an existing student record.
+- A second guardian account must not gain access merely by knowing the student ID. Support for multiple guardian accounts per student should require an explicit invitation/approval flow and must be separately tested. The database may represent the relationship, but the API must enforce the approved linking policy.
+- Student selection after login is only a UI choice; every subsequent server operation must independently verify that the authenticated account is linked to the requested student and that the license/device is authorized for that student.
+
+### Compatibility conclusion
+
+**PASS — the proposed guardian-account layer can be added without changing the existing student, license, device-slot or learning-snapshot ownership model.** The safest path is additive: new account/contact/link/session/OTP tables and separately authenticated routes, while existing activation, device proof and student-data sync constraints remain intact.
+
+**Not yet implementation-ready:** the independent proof required to link an existing student to a guardian, the multiple-guardian policy, contact-loss recovery, legacy no-contact enrollment and first-activation sequence still need explicit product approval. No SQL migration, Worker route, client code, provider integration, or production resource was changed by this review.
