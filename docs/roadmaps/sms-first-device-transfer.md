@@ -873,3 +873,97 @@ The guardian account must land on a **Guardian Home** area. It must not open the
 - Existing student-device authorization and one-phone/one-computer rules continue to pass unchanged.
 
 **Scope decision:** this is an account/report/casual-play experience, not a second student learning portal. No new curriculum, student enrollment, or guardian access to the student's learning controls is included in the first release.
+
+
+## Guardian API contract — Phase 1 design (2026-12-12)
+
+This section defines the proposed server contract for the guardian experience. It is a design artifact only: no route, database migration, client screen, OTP sender, or production resource is changed by recording it. All routes below are under `/api`.
+
+### Authentication and session contract
+
+| Method and route | Purpose | Authorization and result |
+|---|---|---|
+| `POST /guardian/auth/otp/request` | Request sign-in or contact-verification code | Public, rate-limited; always returns a generic accepted response that does not reveal whether an account/contact exists |
+| `POST /guardian/auth/otp/verify` | Verify a purpose-bound OTP | Public challenge exchange; on success creates a guardian session, never an admin or student-device session |
+| `POST /guardian/auth/logout` | End current guardian session | Guardian session; revokes only the current session |
+| `GET /guardian/me` | Read current account and verified-contact summary | Guardian session |
+| `GET /guardian/sessions` | List current account's active sessions (redacted metadata) | Guardian session |
+| `DELETE /guardian/sessions/{sessionId}` | Revoke one of the account's sessions | Guardian session; must verify session ownership |
+
+Session rules:
+- Resolve the account only from the validated session token. Never accept a client-supplied account ID as authority.
+- Use a high-entropy opaque token; store only its cryptographic hash. Deliver it in a Secure, HttpOnly, SameSite cookie. Apply CSRF protection to state-changing cookie-authenticated requests.
+- Enforce expiry, rotation where appropriate, explicit logout/revocation, rate limits and generic authentication failures. Guardian sessions are separate from `admin_sessions`, student profiles and device keys.
+- Do not return OTPs, session tokens, token hashes, full contact values, private keys or internal authorization details in API responses or logs.
+
+### Linked students and reports
+
+| Method and route | Purpose | Contract |
+|---|---|---|
+| `GET /guardian/students` | List linked students | Returns only active links for the authenticated guardian; minimal student display fields |
+| `GET /guardian/students/{studentId}/report` | Read a student's report | Requires an active link on every request; returns an explicit allowlist of aggregate report fields |
+| `POST /guardian/student-links/{linkId}/revoke` | Revoke the current guardian's own link | Requires confirmation and audit; cannot affect another guardian or student-owned records |
+
+Report allowlist for the first release: student display name, grade, report generation/update time, overall progress summary, completed-activity totals, available subject/chapter aggregates, and permitted streak summary. Return only fields that already exist and can be calculated safely. If a field is unavailable, omit it rather than fabricate it.
+
+Every report request must authorize the authenticated guardian against the requested student on the server. A forged, unknown, or revoked student link returns a generic not-found/denied response that does not disclose whether the student exists. Do not return raw learning snapshots, answer payloads, event histories, device identifiers, installation IDs, license secrets, or another student's data.
+
+### Contact management and guardian linking
+
+| Method and route | Purpose | Contract |
+|---|---|---|
+| `POST /guardian/contacts` | Add a proposed email/phone | Guardian session; creates an unverified contact pending purpose-bound verification |
+| `POST /guardian/contacts/{contactId}/verify` | Complete contact verification | Guardian session plus matching unexpired OTP challenge |
+| `DELETE /guardian/contacts/{contactId}` | Remove own contact | Guardian session; require re-authentication and ensure recovery policy is not bypassed |
+| `POST /guardian/student-link-requests` | Start a student-link request | Guardian session; requires an independently approved proof workflow, not student ID/name/grade alone |
+| `POST /guardian/student-link-invitations` | Invite a second guardian | Not enabled until the invitation/approval policy is finalized; never grant access from a bare student identifier |
+
+The first student-link proof must be tied to the existing school/student record and independently authorized. The API must not infer authority from a newly verified phone, browser-supplied student ID, name/grade match, or device possession. The maximum of two active guardian accounts per student must be enforced atomically by the service/database; concurrent third-link attempts must fail. The invitation/approval method and administrator-assisted recovery rules remain product-policy gates and must be finalized before enabling link creation.
+
+Contact replacement requires verification of the new contact and a safe recovery check against the existing account. A new number alone must never take over an account. Do not silently detach existing guardians when changing contacts.
+
+### Guardian play — isolated namespace
+
+| Method and route | Purpose | Contract |
+|---|---|---|
+| `GET /guardian/play/profile` | Read guardian's own play identity/settings | Guardian session |
+| `PUT /guardian/play/profile` | Update guardian-owned play settings | Guardian session; allowlisted fields only |
+| `GET /guardian/play/progress` | Read guardian's own casual-play progress | Guardian session; scoped to authenticated guardian |
+| `PUT /guardian/play/progress` | Save guardian's own casual-play progress | Guardian session; schema-validated and scoped to authenticated guardian |
+
+Guardian play must use a guardian-owned identifier and storage namespace. It must not accept or write a `studentId`, student `licenseId`, student device slot, student profile key, or student learning-sync payload. The first release exposes only games that can run without student curriculum/profile context. Guardian play data is excluded from student reports, student streaks, achievements and learning analytics.
+
+### Forbidden guardian operations
+
+Guardian authentication must not authorize:
+- Student progress, answer, statistics, streak, content-lock, profile, grade/year or learning-history mutations.
+- Student activation-code redemption, license activation/revocation, device pairing/replacement, or student learning-data sync.
+- Administrator routes, imports, exports, account recovery approvals, or admin impersonation.
+- Reading an unlinked student's report or enumerating student records.
+
+Existing student-device proof and one-phone/one-computer license enforcement remain unchanged. Admin authorization remains separate and cannot be reached by changing a guardian role or URL.
+
+### Common response and audit rules
+
+- Use consistent JSON envelopes and stable machine-readable error codes; do not expose stack traces, SQL errors, account existence, OTP state, or link existence.
+- Use `401` for missing/invalid guardian authentication; use generic `404` for unlinked or inaccessible student resources; use `409` for a link-capacity or state conflict where that disclosure is safe; use `429` for rate limits. Validation errors must not reveal sensitive account state.
+- OTP challenges are purpose-, account/contact- and attempt-bound; six digits, two-minute expiry, single use, keyed hash only, maximum five verification attempts, resend cooldown and layered rate limits. Consume atomically to prevent replay or concurrent double use.
+- Audit successful and denied sensitive operations (sign-in abuse, contact changes, link requests/approval/revocation, session revocation and recovery) with actor, action, outcome and timestamp. Redact OTPs, tokens and full contact values.
+- Enforce authorization and ownership in the Worker/service layer for every request. Hiding a button or relying on client navigation is never an access-control boundary.
+
+### API acceptance suite
+
+1. Two independently authenticated guardians can each list and read the same linked student's report.
+2. An unlinked third guardian cannot list or read that student, including by changing the URL or request body.
+3. A third active guardian link is rejected under concurrent requests; active links never exceed two.
+4. Revoking Guardian A's link/session leaves Guardian B's link/session, the student's license, device slots and learning snapshots unchanged.
+5. Guardian report endpoints are read-only; attempts to mutate student progress, profile, grade, license, devices or learning data are rejected.
+6. Guardian Play reads/writes only guardian-owned data; before/after student-owned records and report outputs are unchanged.
+7. Guardian credentials cannot access administrator routes; administrator credentials do not create guardian sessions.
+8. OTP expiry, replay, wrong-purpose use, attempt exhaustion, resend throttling and concurrent consumption are rejected.
+9. Contact replacement and account recovery cannot be completed using possession of a new unverified contact alone.
+10. Existing activation, device pairing, student sync and one-phone/one-computer regression suites continue to pass.
+
+### Implementation gates still open
+
+Before Migration 15 and route implementation, the product owner must confirm: (a) proof/approval for the first and second guardian links, (b) legacy student records with no verified contact, (c) recovery when all verified contacts are lost, (d) first activation versus account-enrollment sequence, (e) country-specific phone normalization and validation, and (f) account/contact retention and deletion. No SMS provider is selected. The route names and response details above are a proposed contract and must be reviewed against the existing Worker router conventions before coding.
