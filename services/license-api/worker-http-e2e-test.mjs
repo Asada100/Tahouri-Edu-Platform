@@ -186,7 +186,7 @@ try {
     };
     const linkSignature = crypto.sign("RSA-SHA256", Buffer.from(JSON.stringify(linkProof)), deviceKeys.privateKey).toString("base64");
     const invalidLink = await fetch(base + "/api/identity/google/link", { method:"POST", headers:originHeaders,
-      body:JSON.stringify({ ...linkProof, credential:"existing-token", deviceSignature:"invalid-signature" }) });
+      body:JSON.stringify({ ...linkProof, credential:"existing-token", deviceSignature:Buffer.from("not-a-valid-signature").toString("base64") }) });
     assert.equal(invalidLink.status, 401, "Google linking must reject invalid device ownership proof.");
     const linkResponse = await fetch(base + "/api/identity/google/link", { method:"POST", headers:originHeaders,
       body:JSON.stringify({ ...linkProof, credential:"existing-token", deviceSignature:linkSignature }) });
