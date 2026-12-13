@@ -55,6 +55,7 @@ const env = {
   ADMIN_PASSWORD: "http-e2e-test-only-password",
   ADMIN_ORIGIN: "https://asada100.github.io",
   APP_ORIGIN: "https://asada100.github.io",
+  APP_ORIGIN_EXTRA: "https://preview.example.test",
   GOOGLE_CLIENT_ID: "test-google-client.apps.googleusercontent.com"
 };
 
@@ -121,6 +122,9 @@ try {
   };
   const originHeaders = { Origin: "https://asada100.github.io", "Content-Type": "application/json" };
   try {
+    const previewOptions = await fetch(base + "/api/identity/learning-data", { method:"OPTIONS",
+      headers:{ Origin:"https://preview.example.test", "Access-Control-Request-Method":"PUT" } });
+    assert.equal(previewOptions.status, 204, "Configured preview origin must pass CORS.");
     const configResponse = await fetch(base + "/api/identity/config", { headers: { Origin: originHeaders.Origin } });
     assert.equal((await configResponse.json()).googleClientId, env.GOOGLE_CLIENT_ID);
     for (const badToken of ["invalid-audience", "unverified-email", "expired-token"]) {
