@@ -44,7 +44,7 @@ assert(
     indexHtml.includes("profileScreen.js?v=5.3") &&
     indexHtml.includes("licenseScreen.js?v=pr141-recovery-1") &&
     indexHtml.includes("licenseManager.js?v=2.2") &&
-    indexHtml.includes("activationGate.js?v=8.5") &&
+    indexHtml.includes("activationGate.js?v=8.6") &&
     indexHtml.includes("profilePolish.css?v=2.6"),
     "Pages must bust cached versions of the production service config, verifier, and license client."
 );
