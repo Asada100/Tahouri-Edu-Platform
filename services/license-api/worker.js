@@ -1253,6 +1253,95 @@ async function studentGoogleLogin(request, env, headers) {
     profile:{ studentId:identity.studentId, name:identity.fullName, grade:identity.gradeId },
     provider:"google" }, 200, headers);
 }
+async function studentGoogleLink(request, env, headers) {
+  if (!request.headers.get("Origin") || !allowedOrigin(request, env)) return error("مبدأ درخواست مجاز نیست.", 403, headers);
+  if (!env.GOOGLE_CLIENT_ID) return error("ورود گوگل هنوز برای این محیط پیکربندی نشده است.", 503, headers);
+  const body = await bodyJson(request, 16 * 1024);
+  const credential = bounded(body.credential, 8192, "Google credential");
+  const verifyUrl = "https://oauth2.googleapis.com/tokeninfo?id_token=" + encodeURIComponent(credential);
+  const response = await fetch(verifyUrl, { method:"GET", headers:{ accept:"application/json" } });
+  if (!response.ok) return error("تأیید هویت گوگل ناموفق بود؛ دوباره تلاش کنید.", 401, headers);
+  const claims = await response.json().catch(() => null);
+  const issuer = String(claims?.iss || "");
+  const googleTokenExpiresAt = Number(claims?.exp || 0) * 1000;
+  if (!claims || claims.aud !== env.GOOGLE_CLIENT_ID ||
+      !["accounts.google.com","https://accounts.google.com"].includes(issuer) ||
+      !claims.sub || !claims.email || String(claims.email_verified) !== "true" ||
+      !Number.isFinite(googleTokenExpiresAt) || googleTokenExpiresAt <= Date.now()) {
+    return error("توکن گوگل معتبر یا تأییدشده نیست.", 401, headers);
+  }
+
+  const licenseId = bounded(body.licenseId, 128, "licenseId");
+  const studentId = validIdentifier(body.studentId, "studentId");
+  const deviceType = String(body.deviceType || "").trim().toLowerCase();
+  const installationId = validIdentifier(body.installationId, "installationId");
+  const keyFingerprint = bounded(body.keyFingerprint, 128, "keyFingerprint");
+  if (!["phone","computer"].includes(deviceType) || !/^[a-f0-9]{64}$/.test(keyFingerprint)) {
+    return error("مشخصات دستگاه برای اتصال حساب گوگل معتبر نیست.", 400, headers);
+  }
+
+  const device = await env.DB.prepare(`SELECT public_key_pem AS publicKeyPem
+    FROM license_device_slots
+    WHERE license_id = ? AND device_type = ? AND installation_id = ?
+      AND key_fingerprint = ? AND revoked_at IS NULL`)
+    .bind(licenseId, deviceType, installationId, keyFingerprint).first();
+  if (!device?.publicKeyPem) return error("این دستگاه به مجوز فعال متصل نیست؛ اتصال حساب گوگل مجاز نیست.", 403, headers);
+
+  const proof = {
+    purpose:"tahouri-student-google-link-v1",
+    licenseId, studentId, deviceType, installationId, keyFingerprint
+  };
+  try { await verifyStoredDeviceSignature(device.publicKeyPem, body.deviceSignature, proof); }
+  catch (proofError) {
+    return error(proofError.message || "اثبات مالکیت دستگاه معتبر نیست.", proofError.status || 401, headers);
+  }
+
+  const license = await env.DB.prepare(`SELECT l.student_id AS studentId, l.grade_id AS gradeId,
+      l.status AS licenseStatus, l.valid_from AS validFrom, l.valid_until AS validUntil,
+      a.full_name AS fullName, a.grade_id AS studentGradeId, a.status AS studentStatus
+    FROM licenses l JOIN student_accounts a ON a.student_id = l.student_id
+    WHERE l.license_id = ?`).bind(licenseId).first();
+  const now = Date.now();
+  if (!license || license.studentId !== studentId || license.studentStatus !== "active" ||
+      license.gradeId !== license.studentGradeId || !["active","future"].includes(license.licenseStatus) ||
+      !Number.isFinite(Date.parse(license.validFrom)) || Date.parse(license.validFrom) > now ||
+      !Number.isFinite(Date.parse(license.validUntil)) || Date.parse(license.validUntil) <= now) {
+    return error("پروفایل یا مجوز فعال این دستگاه با هم مطابقت ندارند.", 403, headers);
+  }
+
+  const subject = bounded(claims.sub, 255, "Google subject");
+  const email = String(claims.email).trim().toLowerCase();
+  const bySubject = await env.DB.prepare(`SELECT student_id AS studentId FROM student_auth_identities
+    WHERE provider = 'google' AND provider_subject = ?`).bind(subject).first();
+  if (bySubject && bySubject.studentId !== studentId) {
+    return error("این حساب گوگل قبلاً به پروفایل دیگری متصل شده است.", 409, headers);
+  }
+  const byStudent = await env.DB.prepare(`SELECT provider_subject AS subject FROM student_auth_identities
+    WHERE provider = 'google' AND student_id = ?`).bind(studentId).first();
+  if (byStudent && byStudent.subject !== subject) {
+    return error("این پروفایل قبلاً به حساب گوگل دیگری متصل شده است.", 409, headers);
+  }
+  if (!bySubject && !byStudent) {
+    const nowIsoValue = nowIso();
+    try {
+      await env.DB.prepare(`INSERT INTO student_auth_identities(identity_id, student_id, provider,
+        provider_subject, verified_email, verified_at, created_at, updated_at)
+        VALUES (?, ?, 'google', ?, ?, ?, ?, ?)`)
+        .bind("ident_" + randomHex(16), studentId, subject, email, nowIsoValue, nowIsoValue, nowIsoValue).run();
+    } catch {
+      return error("اتصال هم‌زمان این حساب انجام شده است؛ دوباره وارد شوید.", 409, headers);
+    }
+  }
+
+  const sessionToken = randomHex(32);
+  const sessionHash = await sha256(sessionToken);
+  const sessionExpiresAt = Date.now() + STUDENT_IDENTITY_SESSION_TTL_MS;
+  await env.DB.prepare(`INSERT INTO student_auth_sessions(session_hash, student_id, created_at, expires_at)
+    VALUES (?, ?, ?, ?)`).bind(sessionHash, studentId, nowIso(), sessionExpiresAt).run();
+  return json({ ok:true, sessionToken, expiresAt:new Date(sessionExpiresAt).toISOString(),
+    profile:{ studentId, name:license.fullName, grade:license.gradeId }, provider:"google", linked:true }, 200, headers);
+}
+
 async function studentIdentityMe(request, env, headers) {
   const identity = await requireStudentIdentity(request, env);
   if (!identity) return error("نشست ورود معتبر نیست؛ دوباره وارد شوید.", 401, headers);
@@ -1268,8 +1357,12 @@ async function studentIdentityLearningData(request, env, headers) {
   const identity = await requireStudentIdentity(request, env);
   if (!identity) return error("نشست ورود معتبر نیست؛ دوباره وارد شوید.", 401, headers);
   if (request.method === "GET") {
-    const row = await env.DB.prepare("SELECT payload_json, revision, checksum_sha256, updated_at FROM student_identity_learning_snapshots WHERE student_id = ?")
+    let row = await env.DB.prepare("SELECT payload_json, revision, checksum_sha256, updated_at FROM student_identity_learning_snapshots WHERE student_id = ?")
       .bind(identity.studentId).first();
+    if (!row) {
+      row = await env.DB.prepare("SELECT payload_json, revision, checksum_sha256, updated_at FROM student_learning_data_snapshots WHERE student_id = ?")
+        .bind(identity.studentId).first();
+    }
     if (!row) return json({ ok:true, revision:0, datasets:null, updatedAt:null }, 200, headers);
     let datasets;
     try { datasets = JSON.parse(row.payload_json); } catch { return error("نسخهٔ ذخیره‌شدهٔ اطلاعات یادگیری قابل خواندن نیست.", 500, headers); }
@@ -1293,10 +1386,12 @@ async function studentIdentityLearningData(request, env, headers) {
   const now = nowIso();
   const result = await env.DB.prepare(`INSERT INTO student_identity_learning_snapshots
     (student_id, payload_json, revision, checksum_sha256, updated_at)
-    SELECT ?, ?, ?, ?, ? WHERE COALESCE((SELECT revision FROM student_identity_learning_snapshots WHERE student_id = ?), 0) = ?
+    SELECT ?, ?, ?, ?, ? WHERE COALESCE(
+      (SELECT revision FROM student_identity_learning_snapshots WHERE student_id = ?),
+      (SELECT revision FROM student_learning_data_snapshots WHERE student_id = ?), 0) = ?
     ON CONFLICT(student_id) DO UPDATE SET payload_json=excluded.payload_json, revision=excluded.revision,
       checksum_sha256=excluded.checksum_sha256, updated_at=excluded.updated_at`)
-    .bind(identity.studentId, serialized, nextRevision, checksum, now, identity.studentId, expectedRevision).run();
+    .bind(identity.studentId, serialized, nextRevision, checksum, now, identity.studentId, identity.studentId, expectedRevision).run();
   if (!Number(result.meta?.changes || 0)) return error("اطلاعات روی دستگاه دیگری تغییر کرده است؛ ابتدا نسخهٔ تازه را دریافت کنید.", 409, headers);
   return json({ ok:true, revision:nextRevision, checksum, updatedAt:now }, 200, headers);
 }
@@ -2013,6 +2108,8 @@ export default {
         return json({ ok:true, googleClientId:String(env.GOOGLE_CLIENT_ID || "") }, 200, headers);
       if (url.pathname === "/api/identity/google" && request.method === "POST")
         return await studentGoogleLogin(request, env, headers);
+      if (url.pathname === "/api/identity/google/link" && request.method === "POST")
+        return await studentGoogleLink(request, env, headers);
       if (url.pathname === "/api/identity/me" && request.method === "GET")
         return await studentIdentityMe(request, env, headers);
       if (url.pathname === "/api/identity/logout" && request.method === "POST")

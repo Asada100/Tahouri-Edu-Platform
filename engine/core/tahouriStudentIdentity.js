@@ -84,10 +84,12 @@
         const googleButton = container.querySelector("#googleIdentityButton");
         const firstProfile = container.querySelector("#studentIdentityFirstProfile");
         let pendingCredential = "";
+        const initialProfileId = window.ProfileManager.get()?.studentId || null;
         try {
             if (await restore()) {
                 message.textContent = "حساب دانش‌آموز شناسایی شد؛ در حال بازیابی پروفایل و پیشرفت...";
-                window.ProfileScreen.show();
+                const restoredProfileId = window.ProfileManager.get()?.studentId || null;
+                if (restoredProfileId !== initialProfileId) window.ProfileScreen.show();
                 if (window.StudentLearningSync) window.StudentLearningSync.syncNow().catch(e => console.warn("Identity recovery sync:", e.message));
                 return;
             }
@@ -103,17 +105,35 @@
                     pendingCredential = response && response.credential || "";
                     if (!pendingCredential) { message.textContent = "توکن ورود گوگل دریافت نشد."; return; }
                     message.textContent = "در حال تأیید هویت گوگل...";
+                    const previousProfileId = window.ProfileManager.get()?.studentId || null;
                     try {
-                        await loginCredential(pendingCredential);
+                        try {
+                            await loginCredential(pendingCredential);
+                        } catch (error) {
+                            const currentProfile = window.ProfileManager.get();
+                            if (error.status !== 422 || !error.body || error.body.code !== "profile_details_required" || !currentProfile) throw error;
+                            const claims = window.LicenseManager?.getVerifiedRemoteEntitlementClaims?.();
+                            if (!claims || claims.studentId !== currentProfile.studentId || !claims.licenseId) {
+                                message.textContent = "برای اتصال امن حساب گوگل به پروفایل فعلی، ابتدا مجوز آنلاین همین پروفایل را فعال کنید.";
+                                return;
+                            }
+                            const linked = await window.TahouriLicenseClient.linkGoogleIdentity({
+                                credential: pendingCredential, licenseId: claims.licenseId, studentId: currentProfile.studentId
+                            });
+                            if (!linked.sessionToken || !linked.profile) throw new Error("پاسخ اتصال حساب گوگل کامل نیست.");
+                            localStorage.setItem(SESSION_KEY, linked.sessionToken);
+                            attachProfile(linked.profile);
+                        }
                         message.textContent = "ورود موفق بود؛ پروفایل و پیشرفت در حال بازیابی است.";
-                        window.ProfileScreen.show();
+                        const currentProfileId = window.ProfileManager.get()?.studentId || null;
+                        if (currentProfileId !== previousProfileId) window.ProfileScreen.show();
                         if (window.StudentLearningSync) await window.StudentLearningSync.syncNow();
                     } catch (error) {
-                        if (error.status === 422 && error.body && error.body.code === "profile_details_required") {
+                        if (error.status === 422 && error.body && error.body.code === "profile_details_required" && !window.ProfileManager.get()) {
                             firstProfile.hidden = false;
                             const name = container.querySelector("#studentIdentityName");
                             if (!name.value) name.value = error.body.profile?.fullName || "";
-                            message.textContent = "برای نخستین ورود، فقط پایهٔ دانش‌آموز را مشخص کنید.";
+                            message.textContent = "برای نخستین ورود، پایهٔ دانش‌آموز را مشخص کنید.";
                             return;
                         }
                         message.textContent = error.message;

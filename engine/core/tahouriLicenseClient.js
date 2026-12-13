@@ -358,6 +358,26 @@
             })
         });
     }
+    async function linkGoogleIdentity(payload) {
+        const supplied = payload || {};
+        const licenseId = String(supplied.licenseId || "").trim();
+        const studentId = String(supplied.studentId || "").trim();
+        const credential = String(supplied.credential || "");
+        if (!licenseId || !studentId || !credential) throw new Error("اطلاعات اتصال حساب گوگل کامل نیست.");
+        const identity = await window.TahouriDeviceIdentity.getOrCreate();
+        const deviceType = detectDeviceType();
+        const keyFingerprint = await publicKeyFingerprint(identity.publicKey);
+        const proof = {
+            purpose: "tahouri-student-google-link-v1",
+            licenseId, studentId, deviceType,
+            installationId: identity.installationId, keyFingerprint
+        };
+        const signed = await signedPayload(proof);
+        return request("/identity/google/link", {
+            method: "POST",
+            body: JSON.stringify({ ...proof, credential, deviceSignature: signed.signature })
+        });
+    }
     async function health() { return request("/health", { method: "GET" }); }
     async function status(licenseId) {
         const value = String(licenseId || "").trim();
@@ -384,6 +404,6 @@
             })
         });
     }
-    window.TahouriLicenseClient = { activate, health, status, syncLearningData, requestPairing, requestPairingChallenge, decidePairing, pairingStatus, recoverApprovedPairingEntitlement, claimLegacyMigration, claimLegacyMigrationCode, cancelPairing, listPendingPairings, listBoundDeviceSlots, requestDeviceRevocationChallenge, executeDeviceRevocation };
+    window.TahouriLicenseClient = { activate, health, status, syncLearningData, linkGoogleIdentity, requestPairing, requestPairingChallenge, decidePairing, pairingStatus, recoverApprovedPairingEntitlement, claimLegacyMigration, claimLegacyMigrationCode, cancelPairing, listPendingPairings, listBoundDeviceSlots, requestDeviceRevocationChallenge, executeDeviceRevocation };
     console.log("Tahouri License Client v2.1 Ready");
 })();

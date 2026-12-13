@@ -67,6 +67,12 @@ const ProfileScreen = {
         <button id="activateCurrentProfileBtn" type="button" hidden>🔐 فعال‌سازی این پروفایل</button>
     </section>
 
+    <section class="profile-license-panel" aria-labelledby="profileGoogleIdentityHeading">
+        <h2 id="profileGoogleIdentityHeading">🔐 بازیابی پروفایل با حساب گوگل</h2>
+        <p>حساب گوگل را به همین پروفایل متصل کنید تا پس از تعویض یا حذف برنامه، پروفایل و پیشرفت آموزشی بازیابی شود.</p>
+        <div id="studentIdentityLogin"></div>
+    </section>
+
     <section class="profile-license-panel" aria-labelledby="profileLearningSyncHeading">
         <h2 id="profileLearningSyncHeading">🔄 همگام‌سازی گوشی و رایانه</h2>
         <p id="profileLearningSyncStatus" aria-live="polite">در انتظار بررسی وضعیت همگام‌سازی...</p>
@@ -169,6 +175,9 @@ const ProfileScreen = {
         this.bindSettings();
         this.refreshProfileLicenseStatus(profile);
         this.bindLearningSyncStatus();
+        if (window.TahouriStudentIdentity) {
+            window.TahouriStudentIdentity.mount(document.getElementById("studentIdentityLogin"));
+        }
 
         console.log("Profile Screen v5.3 Displayed:", profile);
     },
