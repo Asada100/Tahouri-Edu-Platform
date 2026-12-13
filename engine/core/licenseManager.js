@@ -2026,6 +2026,67 @@
                 );
             }
 
+            // Recover an already-approved device lease when this installation has
+            // no local copy. The Worker verifies the paired device's private-key proof;
+            // this path is read-only with respect to device slots.
+            if (selectionSequence !== entitlementSelectionSequence) return false;
+            if (window.TahouriLicenseClient &&
+                typeof window.TahouriLicenseClient.recoverApprovedPairingEntitlement === "function" &&
+                localDeviceKeyFingerprint) {
+                try {
+                    const recovered = await window.TahouriLicenseClient.recoverApprovedPairingEntitlement();
+                    if (selectionSequence !== entitlementSelectionSequence ||
+                        !recovered || recovered.status !== "approved" || !recovered.entitlement) {
+                        return false;
+                    }
+
+                    const recoveredVerification = await window.TahouriEntitlementVerifier.verifyEnvelope(
+                        recovered.entitlement
+                    );
+                    if (!recoveredVerification || !recoveredVerification.valid ||
+                        !recoveredVerification.claims) return false;
+
+                    const recoveredClaims = recoveredVerification.claims;
+                    const recoveredFrom = Date.parse(recoveredClaims.validFrom || "");
+                    const recoveredUntil = Date.parse(recoveredClaims.validUntil || "");
+                    const recoveredLeaseUntil = Date.parse(recoveredClaims.offlineLeaseExpiresAt || "");
+                    const currentProfile = getActiveProfile();
+                    const recoveredBindingIsValid =
+                        recoveredClaims.productId === "tahouri-edu" &&
+                        recoveredClaims.entitlementVersion === 1 &&
+                        recoveredClaims.licenseId &&
+                        normalizeStudentId(recoveredClaims.studentId) === activeStudentId &&
+                        recoveredClaims.gradeScope === activeGradeId &&
+                        String(recoveredClaims.academicYear) === String(getAcademicYear()) &&
+                        recoveredClaims.installationBinding === installationId &&
+                        recoveredClaims.deviceKeyFingerprint === localDeviceKeyFingerprint &&
+                        ["phone", "computer"].includes(recoveredClaims.deviceType) &&
+                        typeof recoveredClaims.deviceSlotId === "string" &&
+                        /^[a-f0-9]{64}$/.test(recoveredClaims.deviceSlotId) &&
+                        Number.isFinite(Number(recoveredClaims.revocationEpoch)) &&
+                        Number(recoveredClaims.revocationEpoch) > 0 &&
+                        Number.isFinite(recoveredFrom) && recoveredFrom <= Date.now() &&
+                        Number.isFinite(recoveredUntil) && recoveredUntil > Date.now() &&
+                        Number.isFinite(recoveredLeaseUntil) && recoveredLeaseUntil > Date.now();
+
+                    if (!recoveredBindingIsValid ||
+                        selectionSequence !== entitlementSelectionSequence ||
+                        normalizeStudentId(currentProfile && currentProfile.studentId) !== activeStudentId ||
+                        safeText(currentProfile && (currentProfile.grade || currentProfile.gradeId)).trim() !== activeGradeId) {
+                        return false;
+                    }
+
+                    if (!window.TahouriEntitlementStore.write(recovered.entitlement)) return false;
+                    verifiedRemoteEntitlement = recoveredClaims;
+                    return hasValidRemoteEntitlement(activeGradeId);
+                } catch (recoveryError) {
+                    // A 404 means this installation has no approved pairing to recover.
+                    if (Number(recoveryError && recoveryError.status) !== 404) {
+                        console.warn("License Manager: Approved device entitlement recovery failed.", recoveryError);
+                    }
+                }
+            }
+
             return false;
         } catch (error) {
             if (selectionSequence === entitlementSelectionSequence) {
