@@ -1947,7 +1947,7 @@ function parseMetadata(value) {
   try { return JSON.parse(value || "{}"); } catch { return {}; }
 }
 async function health(env, headers, requestId) {
-  let database = "unavailable", schemaVersion = null;
+  let database = "unavailable", schemaVersion = null, identityReady = false;
   try {
     const result = await env.DB.prepare("SELECT MAX(version) AS version FROM schema_migrations").first();
     schemaVersion = Number(result?.version || 0);
@@ -1957,7 +1957,7 @@ async function health(env, headers, requestId) {
     const identityTables = await env.DB.prepare(
       "SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'table' AND name IN ('student_auth_identities','student_auth_sessions','student_identity_learning_snapshots')"
     ).first();
-    const identityReady = schemaVersion >= 17 && Number(identityTables?.count || 0) === 3;
+    identityReady = schemaVersion >= 17 && Number(identityTables?.count || 0) === 3;
     const requiredIndexes = await env.DB.prepare(
       "SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'index' AND name IN ('idx_audit_actor_event_created','idx_licenses_code_hash_unique','idx_activation_grade_year_status','idx_student_accounts_grade_status','idx_activation_student_status')"
     ).first();
