@@ -24,21 +24,38 @@ const profile = {
 const installationId = "preview-entitlement-installation";
 values.set("Tahouri_Installation_Id_v1", installationId);
 let entitlement;
+let recoveredEntitlement;
+let recoveryCalls = 0;
+let storeWriteCalls = 0;
+const publicKeyPem = "-----BEGIN PUBLIC KEY-----\\nAQ==\\n-----END PUBLIC KEY-----";
 const window = {
     ProfileManager: { get: () => profile },
     TahouriServiceConfig: { mode: "preview" },
+    TahouriDeviceIdentity: {
+        getOrCreate: async () => ({ installationId, publicKey: publicKeyPem })
+    },
+    TahouriLicenseClient: {
+        recoverApprovedPairingEntitlement: async () => {
+            recoveryCalls += 1;
+            return { status: "approved", entitlement: recoveredEntitlement };
+        }
+    },
     TahouriEntitlementStore: {
-        readAll: () => [entitlement],
-        read: () => entitlement
+        readAll: () => [entitlement].filter(Boolean),
+        read: () => entitlement,
+        write: value => { storeWriteCalls += 1; entitlement = value; return true; }
     },
     TahouriEntitlementVerifier: {
         verifyEnvelope: async envelope => ({
-            valid: envelope === entitlement,
+            valid: envelope === entitlement || envelope === recoveredEntitlement,
             claims: envelope && envelope.claims,
             reason: "invalid_signature"
         })
     },
-    crypto: { randomUUID: () => installationId }
+    crypto: {
+        randomUUID: () => installationId,
+        subtle: { digest: async () => new Uint8Array(32).buffer }
+    }
 };
 const context = {
     window,
@@ -93,7 +110,35 @@ async function main() {
         "A Preview entitlement bound to another installation must not be accepted.");
     assert.equal(wrongDeviceStatus.status, "invalid");
 
-    console.log("Preview remote profile entitlement status test: PASS");
+    entitlement = null;
+    recoveredEntitlement = {
+        claims: {
+            licenseId: "lic_preview_pairing_recovery",
+            productId: "tahouri-edu",
+            entitlementVersion: 1,
+            studentId: profile.studentId,
+            gradeScope: "grade6",
+            academicYear: currentAcademicYear,
+            installationBinding: installationId,
+            deviceType: "phone",
+            deviceKeyFingerprint: "0".repeat(64),
+            deviceSlotId: "b".repeat(64),
+            revocationEpoch: 1,
+            offlineLeaseExpiresAt: new Date(now + 3 * 86400000).toISOString(),
+            validFrom: new Date(now - 60000).toISOString(),
+            validUntil: new Date(now + 30 * 86400000).toISOString()
+        },
+        signature: "verified-pairing-recovery-test-double"
+    };
+
+    const recovered = await window.LicenseManager.initializeRemoteEntitlement();
+    assert.equal(recovered, true,
+        "Preview must recover an already-approved entitlement for this paired device when no local copy exists.");
+    assert.equal(recoveryCalls, 1, "The approved pairing recovery endpoint must be called once.");
+    assert.equal(storeWriteCalls, 1, "The recovered signed entitlement must be written to the secure store.");
+    assert.equal(entitlement, recoveredEntitlement, "The recovered entitlement must become the local stored copy.");
+
+    console.log("Preview remote profile entitlement and approved-pairing recovery tests: PASS");
 }
 
 main().catch(error => {
