@@ -111,7 +111,7 @@
                             await loginCredential(pendingCredential);
                         } catch (error) {
                             const currentProfile = window.ProfileManager.get();
-                            if (error.status !== 422 || !error.body || error.body.code !== "profile_details_required" || !currentProfile) throw error;
+                            if (error.status !== 422 || !error.body || error.body.code !== "profile_details_required" || !currentProfile?.studentId) throw error;
                             const claims = window.LicenseManager?.getVerifiedRemoteEntitlementClaims?.();
                             if (!claims || claims.studentId !== currentProfile.studentId || !claims.licenseId) {
                                 message.textContent = "برای اتصال امن حساب گوگل به پروفایل فعلی، ابتدا مجوز آنلاین همین پروفایل را فعال کنید.";
@@ -129,7 +129,7 @@
                         if (currentProfileId !== previousProfileId) window.ProfileScreen.show();
                         if (window.StudentLearningSync) await window.StudentLearningSync.syncNow();
                     } catch (error) {
-                        if (error.status === 422 && error.body && error.body.code === "profile_details_required" && !window.ProfileManager.get()) {
+                        if (error.status === 422 && error.body && error.body.code === "profile_details_required" && !window.ProfileManager.get()?.studentId) {
                             firstProfile.hidden = false;
                             const name = container.querySelector("#studentIdentityName");
                             if (!name.value) name.value = error.body.profile?.fullName || "";
