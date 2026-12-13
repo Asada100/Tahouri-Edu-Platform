@@ -129,7 +129,7 @@
                         if (currentProfileId !== previousProfileId) window.ProfileScreen.show();
                         if (window.StudentLearningSync) await window.StudentLearningSync.syncNow();
                     } catch (error) {
-                        if (error.status === 422 && error.body && error.body.code === "profile_details_required" && !window.ProfileManager.get()?.studentId?.studentId) {
+                        if (error.status === 422 && error.body && error.body.code === "profile_details_required" && !window.ProfileManager.get()?.studentId) {
                             firstProfile.hidden = false;
                             const name = container.querySelector("#studentIdentityName");
                             if (!name.value) name.value = error.body.profile?.fullName || "";
