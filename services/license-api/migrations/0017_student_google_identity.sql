@@ -32,5 +32,5 @@ CREATE TABLE student_identity_learning_snapshots (
   FOREIGN KEY (student_id) REFERENCES student_accounts(student_id) ON DELETE CASCADE
 );
 INSERT INTO schema_migrations(version, applied_at)
-VALUES (15, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+VALUES (17, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 ON CONFLICT(version) DO NOTHING;
