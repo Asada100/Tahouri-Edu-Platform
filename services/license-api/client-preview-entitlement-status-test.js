@@ -59,6 +59,7 @@ const window = {
 };
 const context = {
     window,
+    atob: value => Buffer.from(value, "base64").toString("binary"),
     localStorage,
     Date,
     Math,
