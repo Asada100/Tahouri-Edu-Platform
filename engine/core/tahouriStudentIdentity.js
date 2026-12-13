@@ -2,7 +2,7 @@
     "use strict";
     const SESSION_KEY = "Tahouri_Student_Identity_Session";
     const config = () => window.TahouriServiceConfig || {};
-    const apiBase = () => String(config().apiBaseUrl || "").replace(/\\/$/, "");
+    const apiBase = () => String(config().apiBaseUrl || "").replace(/\/$/, "");
     const token = () => localStorage.getItem(SESSION_KEY) || "";
     async function request(path, options) {
         const headers = { "Content-Type":"application/json", ...((options && options.headers) || {}) };
