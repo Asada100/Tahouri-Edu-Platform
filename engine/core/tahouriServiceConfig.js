@@ -8,15 +8,10 @@
 (function () {
     "use strict";
 
-    const isIsolatedPreview = typeof window.location !== "undefined" &&
-        window.location.hostname.endsWith(".tahouri-pr141-isolated-preview.pages.dev");
-
     const CONFIG = {
         enabled: true,
-        mode: isIsolatedPreview ? "preview" : "production",
-        apiBaseUrl: isIsolatedPreview
-            ? "https://tahouri-pr141-legacy-migration-e2e-20261122.asadtahouri1986.workers.dev/api"
-            : "https://tahouri-license-api.asadtahouri1986.workers.dev/api",
+        mode: "production",
+        apiBaseUrl: "https://tahouri-license-api.asadtahouri1986.workers.dev/api",
         requestTimeoutMs: 8000,
         appVersion: "5.1.0",
         updateManifestUrl: "",
