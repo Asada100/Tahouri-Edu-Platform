@@ -1952,12 +1952,12 @@ async function health(env, headers, requestId) {
     const result = await env.DB.prepare("SELECT MAX(version) AS version FROM schema_migrations").first();
     schemaVersion = Number(result?.version || 0);
     const requiredTables = await env.DB.prepare(
-      "SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'table' AND name IN ('activation_codes','licenses','audit_log','payments','admin_sessions','admin_login_attempts','schema_migrations','student_accounts','student_learning_data_snapshots')"
+      "SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'table' AND name IN ('activation_codes','licenses','audit_log','payments','admin_sessions','admin_login_attempts','schema_migrations','student_accounts','student_learning_data_snapshots','student_auth_identities','student_auth_sessions','student_identity_learning_snapshots')"
     ).first();
     const requiredIndexes = await env.DB.prepare(
       "SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'index' AND name IN ('idx_audit_actor_event_created','idx_licenses_code_hash_unique','idx_activation_grade_year_status','idx_student_accounts_grade_status','idx_activation_student_status')"
     ).first();
-    database = schemaVersion >= 14 && Number(requiredTables?.count || 0) === 9 &&
+    database = schemaVersion >= 15 && Number(requiredTables?.count || 0) === 12 &&
       Number(requiredIndexes?.count || 0) === 5
       ? "connected" : "schema_incomplete";
   } catch { database = "unavailable_or_unmigrated"; }
@@ -1973,7 +1973,7 @@ async function health(env, headers, requestId) {
     service: "tahouri-license-api", version: SERVICE_VERSION, runtime: "cloudflare-workers",
     database, schemaVersion, capabilities: { adminApi: true, codeManagement: true,
       licenseActivation: signingReady, licenseVerification: signingReady, paymentVerification: false,
-      signedEntitlementExtension: signingReady, learningDataSync: schemaVersion >= 14 && database === "connected" }, requestId }, ready ? 200 : 503,
+      signedEntitlementExtension: signingReady, learningDataSync: schemaVersion >= 14 && database === "connected", studentIdentity: schemaVersion >= 15 && database === "connected" }, requestId }, ready ? 200 : 503,
     { ...headers, "x-request-id": requestId });
 }
 
@@ -1991,7 +1991,7 @@ export default {
       if (url.pathname.startsWith("/api/") && request.method === "OPTIONS") {
         if (!allowedOrigin(request, env)) return new Response(null, { status: 403 });
         return new Response(null, { status: 204, headers: { ...headers,
-          "access-control-allow-methods": "GET,POST,OPTIONS",
+          "access-control-allow-methods": "GET,POST,PUT,OPTIONS",
           "access-control-allow-headers": "Content-Type, Authorization",
           "access-control-max-age": "600" } });
       }

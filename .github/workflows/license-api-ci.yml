@@ -12,6 +12,7 @@ on:
       - "engine/core/tahouriServiceConfig.js"
       - "index.html"
       - "engine/core/tahouriDeviceIdentity.js"
+      - "engine/core/tahouriStudentIdentity.js"
       - "engine/core/studentDataTransfer.js"
       - "engine/core/statisticsManager.js"
       - "engine/core/studentLearningSync.js"
@@ -65,7 +66,7 @@ jobs:
       - name: Cloudflare Worker student registry and bound activation test
         run: node worker-activation-test.js
 
-      - name: Local HTTP Worker route end-to-end test
+      - name: Google student identity and learning recovery end-to-end test
         run: node worker-http-e2e-test.mjs
 
       - name: Install isolated browser test runner
