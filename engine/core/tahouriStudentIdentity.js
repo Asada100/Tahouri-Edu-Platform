@@ -60,6 +60,12 @@
         });
         throw new Error("نوع همگام‌سازی حساب دانش‌آموز معتبر نیست.");
     }
+    function refreshActivationGateAfterLogin(container) {
+        if (!container || typeof container.closest !== "function" ||
+            !container.closest("#tahouriActivationGate") || !window.ActivationGate) return;
+        window.ActivationGate.close();
+        window.ActivationGate.open();
+    }
     function loadGoogleScript() {
         return new Promise((resolve, reject) => {
             if (window.google && window.google.accounts && window.google.accounts.id) return resolve();
@@ -90,6 +96,7 @@
                 message.textContent = "حساب دانش‌آموز شناسایی شد؛ در حال بازیابی پروفایل و پیشرفت...";
                 const restoredProfileId = window.ProfileManager.get()?.studentId || null;
                 if (restoredProfileId !== initialProfileId) window.ProfileScreen.show();
+                refreshActivationGateAfterLogin(container);
                 if (window.StudentLearningSync) window.StudentLearningSync.syncNow().catch(e => console.warn("Identity recovery sync:", e.message));
                 return;
             }
@@ -127,6 +134,7 @@
                         message.textContent = "ورود موفق بود؛ پروفایل و پیشرفت در حال بازیابی است.";
                         const currentProfileId = window.ProfileManager.get()?.studentId || null;
                         if (currentProfileId !== previousProfileId) window.ProfileScreen.show();
+                        refreshActivationGateAfterLogin(container);
                         if (window.StudentLearningSync) await window.StudentLearningSync.syncNow();
                     } catch (error) {
                         if (error.status === 422 && error.body && error.body.code === "profile_details_required" && !window.ProfileManager.get()?.studentId) {
@@ -155,6 +163,7 @@
                     firstProfile.hidden = true;
                     message.textContent = "پروفایل ساخته شد؛ در حال بازیابی اطلاعات...";
                     window.ProfileScreen.show();
+                    refreshActivationGateAfterLogin(container);
                     if (window.StudentLearningSync) await window.StudentLearningSync.syncNow();
                 } catch (error) { message.textContent = error.message; }
             };
