@@ -60,6 +60,9 @@ jobs:
       - name: Security test
         run: npm run security-test
 
+      - name: Cloudflare Worker module syntax validation
+        run: node --check worker.js
+
       - name: Cloudflare Worker global-session revocation test
         run: node worker-session-revocation-test.mjs
 
