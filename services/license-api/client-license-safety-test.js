@@ -63,11 +63,14 @@ assert(
     !licenseClient.includes("registerExistingProfiles") &&
     !licenseClient.includes("registerProfile") &&
     !licenseClient.includes("/students/register") &&
-    licenseClient.includes("window.TahouriLicenseClient = { activate, health, status, syncLearningData, requestPairing, requestPairingChallenge, decidePairing, pairingStatus, recoverApprovedPairingEntitlement, claimLegacyMigration, claimLegacyMigrationCode, cancelPairing, listPendingPairings, listBoundDeviceSlots, requestDeviceRevocationChallenge, executeDeviceRevocation };") &&
+    licenseClient.includes("window.TahouriLicenseClient = { activate, health, status, syncLearningData, linkGoogleIdentity, requestPairing, requestPairingChallenge, decidePairing, pairingStatus, recoverApprovedPairingEntitlement, claimLegacyMigration, claimLegacyMigrationCode, cancelPairing, listPendingPairings, listBoundDeviceSlots, requestDeviceRevocationChallenge, executeDeviceRevocation };") &&
     licenseClient.includes("async function listBoundDeviceSlots(licenseId)") &&
     licenseClient.includes("async function cancelPairing(pairingId, token)") &&
     licenseClient.includes("devicePublicKeyPem: identity.publicKey") &&
     licenseClient.includes("deviceSignature: signed.signature") &&
+    licenseClient.includes("async function linkGoogleIdentity(payload)") &&
+    licenseClient.includes('purpose: "tahouri-student-google-link-v1"') &&
+    licenseClient.includes('request("/identity/google/link"') &&
     manager.includes("async function getOrCreateRemoteInstallationId()") &&
     manager.includes("await getOrCreateRemoteInstallationId()") &&
     manager.includes("claims.installationBinding !== installationId"),

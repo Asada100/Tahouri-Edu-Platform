@@ -13,6 +13,7 @@ on:
       - "index.html"
       - "engine/core/tahouriDeviceIdentity.js"
       - "engine/core/tahouriStudentIdentity.js"
+      - "engine/ui/profileScreen.js"
       - "engine/core/studentDataTransfer.js"
       - "engine/core/statisticsManager.js"
       - "engine/core/studentLearningSync.js"
@@ -62,6 +63,9 @@ jobs:
 
       - name: Cloudflare Worker module syntax validation
         run: node --check worker.js
+
+      - name: Empty student profile Google sign-in UI regression
+        run: node student-google-login-ui-test.mjs
 
       - name: Cloudflare Worker global-session revocation test
         run: node worker-session-revocation-test.mjs
