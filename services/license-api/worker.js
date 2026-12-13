@@ -1952,12 +1952,16 @@ async function health(env, headers, requestId) {
     const result = await env.DB.prepare("SELECT MAX(version) AS version FROM schema_migrations").first();
     schemaVersion = Number(result?.version || 0);
     const requiredTables = await env.DB.prepare(
-      "SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'table' AND name IN ('activation_codes','licenses','audit_log','payments','admin_sessions','admin_login_attempts','schema_migrations','student_accounts','student_learning_data_snapshots','student_auth_identities','student_auth_sessions','student_identity_learning_snapshots')"
+      "SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'table' AND name IN ('activation_codes','licenses','audit_log','payments','admin_sessions','admin_login_attempts','schema_migrations','student_accounts','student_learning_data_snapshots')"
     ).first();
+    const identityTables = await env.DB.prepare(
+      "SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'table' AND name IN ('student_auth_identities','student_auth_sessions','student_identity_learning_snapshots')"
+    ).first();
+    const identityReady = schemaVersion >= 17 && Number(identityTables?.count || 0) === 3;
     const requiredIndexes = await env.DB.prepare(
       "SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'index' AND name IN ('idx_audit_actor_event_created','idx_licenses_code_hash_unique','idx_activation_grade_year_status','idx_student_accounts_grade_status','idx_activation_student_status')"
     ).first();
-    database = schemaVersion >= 17 && Number(requiredTables?.count || 0) === 12 &&
+    database = schemaVersion >= 14 && Number(requiredTables?.count || 0) === 9 &&
       Number(requiredIndexes?.count || 0) === 5
       ? "connected" : "schema_incomplete";
   } catch { database = "unavailable_or_unmigrated"; }
@@ -1973,7 +1977,7 @@ async function health(env, headers, requestId) {
     service: "tahouri-license-api", version: SERVICE_VERSION, runtime: "cloudflare-workers",
     database, schemaVersion, capabilities: { adminApi: true, codeManagement: true,
       licenseActivation: signingReady, licenseVerification: signingReady, paymentVerification: false,
-      signedEntitlementExtension: signingReady, learningDataSync: schemaVersion >= 14 && database === "connected", studentIdentity: schemaVersion >= 17 && database === "connected" }, requestId }, ready ? 200 : 503,
+      signedEntitlementExtension: signingReady, learningDataSync: schemaVersion >= 14 && database === "connected", studentIdentity: identityReady && database === "connected" }, requestId }, ready ? 200 : 503,
     { ...headers, "x-request-id": requestId });
 }
 
