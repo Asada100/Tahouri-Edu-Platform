@@ -3,6 +3,8 @@ import crypto from "node:crypto";
 
 const BASE_URL = "https://tahouri-pr141-legacy-migration-e2e-20261122.asadtahouri1986.workers.dev";
 const ORIGIN = "https://asada100.github.io";
+const PREVIEW_ORIGIN = "https://implementation-one-phone-one.tahouri-pr141-isolated-preview.pages.dev";
+const GOOGLE_CLIENT_ID = "93300166740-m19a3gvbbk3g30ersbj4polq9mlq6fi5.apps.googleusercontent.com";
 
 // This one-time acceptance test intentionally consumes only the dedicated synthetic
 // PR141 fixture. It does not touch production Worker or production D1.
@@ -25,8 +27,8 @@ if (!password) {
 assert(password.length >= 16,
   "TAHOURI_TEST_ADMIN_PASSWORD must contain at least 16 characters.");
 
-async function request(path, { method = "GET", body, cookie } = {}) {
-  const headers = { Origin: ORIGIN };
+async function request(path, { method = "GET", body, cookie, origin = ORIGIN } = {}) {
+  const headers = { Origin: origin };
   if (body !== undefined) headers["Content-Type"] = "application/json";
   if (cookie) headers.Cookie = cookie;
   const response = await fetch(BASE_URL + path, {
@@ -43,6 +45,22 @@ async function main() {
   const health = await request("/api/health");
   assert.equal(health.response.status, 200, "Worker health endpoint must return HTTP 200.");
   assert.equal(health.data.ok, true, "Worker health response must report ok:true.");
+
+  assert.equal(health.data.schemaVersion, 17, "Isolated Worker must have the Google identity schema.");
+  assert.equal(health.data.capabilities?.studentIdentity, true, "Isolated Worker must report student identity ready.");
+
+  const identityConfig = await request("/api/identity/config", { origin: PREVIEW_ORIGIN });
+  assert.equal(identityConfig.response.status, 200, "Google identity config must be available from the Pages preview origin.");
+  assert.equal(identityConfig.data.googleClientId, GOOGLE_CLIENT_ID,
+    "Isolated Worker must expose the exact public Google Client ID configured for this project.");
+  const previewCors = await fetch(BASE_URL + "/api/identity/learning-data", {
+    method: "OPTIONS",
+    headers: { Origin: PREVIEW_ORIGIN, "Access-Control-Request-Method": "PUT" }
+  });
+  assert.equal(previewCors.status, 204, "Pages preview origin must pass Worker CORS preflight.");
+  assert.equal(previewCors.headers.get("access-control-allow-origin"), PREVIEW_ORIGIN);
+  console.log("PASS: live Google Client ID, identity readiness, and isolated Pages preview CORS.");
+
 
   const publicKeyResponse = await request("/api/public-key");
   assert.equal(publicKeyResponse.response.status, 200, "Public-key endpoint must return HTTP 200.");
