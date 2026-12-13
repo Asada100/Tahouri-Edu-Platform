@@ -2067,7 +2067,7 @@
                         Number(recoveredClaims.revocationEpoch) > 0 &&
                         Number.isFinite(recoveredFrom) && recoveredFrom <= Date.now() &&
                         Number.isFinite(recoveredUntil) && recoveredUntil > Date.now() &&
-                        Number.isFinite(recoveredLeaseUntil) && recoveredLeaseUntil > Date.now();
+                        Number.isFinite(recoveredLeaseUntil);
 
                     if (!recoveredBindingIsValid ||
                         selectionSequence !== entitlementSelectionSequence ||
@@ -2076,9 +2076,18 @@
                         return false;
                     }
 
-                    if (!window.TahouriEntitlementStore.write(recovered.entitlement)) return false;
+                    // The recovered envelope may contain an expired offline lease.
+                    // Treat it only as proof of the existing device binding, then ask
+                    // the online device-status endpoint for a freshly signed lease.
                     verifiedRemoteEntitlement = recoveredClaims;
-                    return hasValidRemoteEntitlement(activeGradeId);
+                    const refreshed = await refreshRemoteLicenseStatus();
+                    if (selectionSequence !== entitlementSelectionSequence) return false;
+                    if (!refreshed || !refreshed.valid ||
+                        !hasValidRemoteEntitlement(activeGradeId)) {
+                        verifiedRemoteEntitlement = null;
+                        return false;
+                    }
+                    return true;
                 } catch (recoveryError) {
                     // A 404 means this installation has no approved pairing to recover.
                     if (Number(recoveryError && recoveryError.status) !== 404) {
