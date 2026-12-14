@@ -53,7 +53,19 @@
         attachProfile(data.profile);
         return data;
     }
-    async function syncLearningData(action, expectedRevision, datasets) {
+    async function syncLearningData(action, expectedRevision, datasets, expectedStudentId, expectedGradeId) {
+        if (!expectedStudentId || !/^grade[1-6]$/.test(String(expectedGradeId || ""))) {
+            throw new Error("شناسهٔ پروفایل برای همگام‌سازی حساب معتبر نیست.");
+        }
+        // Re-check the bearer token's server-side identity immediately before
+        // every pull/push. A Google session must never sync another local profile.
+        const identity = await request("/identity/me", { method:"GET" });
+        const authenticatedProfile = identity && identity.profile;
+        if (!authenticatedProfile ||
+            String(authenticatedProfile.studentId || "") !== String(expectedStudentId) ||
+            String(authenticatedProfile.grade || "") !== String(expectedGradeId)) {
+            throw new Error("حساب گوگل واردشده با پروفایل فعال یکسان نیست؛ برای جلوگیری از جابه‌جایی اطلاعات، همگام‌سازی متوقف شد.");
+        }
         if (action === "pull") return request("/identity/learning-data", { method:"GET" });
         if (action === "push") return request("/identity/learning-data", {
             method:"PUT", body:JSON.stringify({ expectedRevision, datasets })
