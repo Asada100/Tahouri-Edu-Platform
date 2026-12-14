@@ -156,6 +156,54 @@ try {
     const me = await fetch(base + "/api/identity/me", { headers:authHeaders });
     assert.equal(me.status, 200);
     assert.equal((await me.json()).profile.studentId, first.profile.studentId);
+    const recoveryLicenseId = "lic_identity_device_recovery_001";
+    const recoveryNow = new Date().toISOString();
+    const recoveryUntil = new Date(Date.now() + 180 * 24 * 60 * 60 * 1000).toISOString();
+    db.prepare(`INSERT INTO licenses(license_id, code_hash, product_id, student_id, grade_id, academic_year,
+      valid_from, valid_until, installation_binding, status, entitlement_json, created_at, revoked_at)
+      VALUES (?, NULL, 'tahouri-edu', ?, 'grade6', '1405', ?, ?, 'bound', 'active', '{}', ?, NULL)`)
+      .run(recoveryLicenseId, first.profile.studentId, new Date(Date.now() - 60_000).toISOString(), recoveryUntil, recoveryNow);
+    const recoveryKeys = crypto.generateKeyPairSync("rsa", { modulusLength:2048 });
+    const recoveryPublicPem = recoveryKeys.publicKey.export({ type:"spki", format:"pem" });
+    const recoveryPublicDer = recoveryKeys.publicKey.export({ type:"spki", format:"der" });
+    const recoveryFingerprint = crypto.createHash("sha256").update(recoveryPublicDer).digest("hex");
+    const recoveryInstallationId = "install_identity_recovery_001";
+    db.prepare(`INSERT INTO license_device_slots(license_id, device_type, installation_id, bound_at,
+      revoked_at, public_key_pem, key_fingerprint) VALUES (?, 'computer', ?, ?, NULL, ?, ?)`)
+      .run(recoveryLicenseId, recoveryInstallationId, recoveryNow, recoveryPublicPem, recoveryFingerprint);
+    const recoveryProof = {
+      purpose:"tahouri-identity-device-entitlement-recovery-v1",
+      studentId:first.profile.studentId, gradeId:"grade6", deviceType:"computer",
+      installationId:recoveryInstallationId, keyFingerprint:recoveryFingerprint
+    };
+    const recoverySignature = crypto.sign("RSA-SHA256", Buffer.from(JSON.stringify(recoveryProof)), recoveryKeys.privateKey).toString("base64");
+    const recoveryResponse = await fetch(base + "/api/licenses/identity-device-recovery", {
+      method:"POST", headers:authHeaders,
+      body:JSON.stringify({ gradeId:"grade6", deviceType:"computer",
+        installationId:recoveryInstallationId, keyFingerprint:recoveryFingerprint,
+        deviceSignature:recoverySignature })
+    });
+    assert.equal(recoveryResponse.status, 200);
+    const recovered = await recoveryResponse.json();
+    assert.equal(recovered.valid, true);
+    assert.equal(recovered.entitlement.claims.licenseId, recoveryLicenseId);
+    assert.equal(recovered.entitlement.claims.studentId, first.profile.studentId);
+    assert.equal(recovered.entitlement.claims.installationBinding, recoveryInstallationId);
+    assert.equal(db.prepare("SELECT COUNT(*) AS count FROM license_device_slots WHERE license_id=? AND revoked_at IS NULL").get(recoveryLicenseId).count, 1);
+    const wrongSession = await fetch(base + "/api/licenses/identity-device-recovery", {
+      method:"POST", headers:{ Origin:originHeaders.Origin, "Content-Type":"application/json" },
+      body:JSON.stringify({ gradeId:"grade6", deviceType:"computer",
+        installationId:recoveryInstallationId, keyFingerprint:recoveryFingerprint,
+        deviceSignature:recoverySignature })
+    });
+    assert.equal(wrongSession.status, 401, "Identity-bound recovery must reject missing student sessions.");
+    const tamperedProof = await fetch(base + "/api/licenses/identity-device-recovery", {
+      method:"POST", headers:authHeaders,
+      body:JSON.stringify({ gradeId:"grade6", deviceType:"computer",
+        installationId:recoveryInstallationId, keyFingerprint:recoveryFingerprint,
+        deviceSignature:recoverySignature + "A" })
+    });
+    assert.equal(tamperedProof.status, 401, "Identity-bound recovery must reject invalid device signatures.");
     const existingStudentId = "stu_existing_001";
     const existingLicenseId = "lic_existing_001";
     const nowIso = new Date().toISOString();
