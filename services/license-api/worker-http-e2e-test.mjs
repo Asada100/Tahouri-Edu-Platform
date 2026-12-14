@@ -152,7 +152,7 @@ try {
     assert.notEqual(second.sessionToken, first.sessionToken);
     assert.equal(db.prepare("SELECT COUNT(*) AS count FROM student_auth_identities").get().count, 1);
     assert.equal(db.prepare("SELECT COUNT(*) AS count FROM student_accounts").get().count, 1);
-    const authHeaders = { Origin:originHeaders.Origin, Authorization:"Bearer " + second.sessionToken };
+    const authHeaders = { Origin:originHeaders.Origin, "Content-Type":"application/json", Authorization:"Bearer " + second.sessionToken };
     const me = await fetch(base + "/api/identity/me", { headers:authHeaders });
     assert.equal(me.status, 200);
     assert.equal((await me.json()).profile.studentId, first.profile.studentId);
