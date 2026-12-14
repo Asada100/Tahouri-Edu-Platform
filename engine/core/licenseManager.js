@@ -2026,6 +2026,37 @@
                 );
             }
 
+            // Recover an existing device-bound lease using both the authenticated
+            // student session and this installation's already-bound private key.
+            // The Worker performs a read-only lookup; no slot or license is changed.
+            if (selectionSequence !== entitlementSelectionSequence) return false;
+            if (window.TahouriStudentIdentity?.isAuthenticated?.() &&
+                window.TahouriLicenseClient &&
+                typeof window.TahouriLicenseClient.recoverIdentityBoundDeviceEntitlement === "function" &&
+                localDeviceKeyFingerprint) {
+                try {
+                    const recovered = await window.TahouriLicenseClient.recoverIdentityBoundDeviceEntitlement(activeGradeId);
+                    if (selectionSequence !== entitlementSelectionSequence) return false;
+                    if (recovered && recovered.valid && recovered.entitlement) {
+                        const verification = await window.TahouriEntitlementVerifier.verifyEnvelope(recovered.entitlement);
+                        const claims = verification && verification.claims;
+                        const currentProfile = getActiveProfile();
+                        if (verification && verification.valid && claims &&
+                            claims.studentId === activeStudentId &&
+                            claims.gradeScope === activeGradeId &&
+                            claims.installationBinding === installationId &&
+                            claims.deviceType === (typeof window.TahouriLicenseClient.detectDeviceType === "function" ? window.TahouriLicenseClient.detectDeviceType() : claims.deviceType) &&
+                            claims.deviceKeyFingerprint === localDeviceKeyFingerprint &&
+                            normalizeStudentId(currentProfile && currentProfile.studentId) === activeStudentId &&
+                            window.TahouriEntitlementStore.write(recovered.entitlement)) {
+                            return await initializeRemoteEntitlement();
+                        }
+                    }
+                } catch (recoveryError) {
+                    console.warn("Identity-bound device entitlement recovery:", recoveryError.message);
+                }
+            }
+
             // Recover an already-approved device lease when this installation has
             // no local copy. The Worker verifies the paired device's private-key proof;
             // this path is read-only with respect to device slots.
