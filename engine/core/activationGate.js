@@ -490,45 +490,61 @@
     // Current Profile Licenses
     // =====================================
 
+    function isCurrentProfileActivated(gradeId) {
+
+        const studentId = getActiveStudentId();
+        const manager = window.LicenseManager;
+
+        if (!studentId || !gradeId || !manager ||
+            typeof manager.isProfileActivated !== "function") {
+            return false;
+        }
+
+        return manager.isProfileActivated(studentId, gradeId) === true;
+
+    }
+
+
+    // Return licenses for this profile's current grade. In remote mode the
+    // verified signed entitlement is the license record; it is not stored in
+    // the legacy LocalStorage license list.
     function getCurrentProfileLicenses() {
 
-        const studentId =
-            getActiveStudentId();
+        const studentId = getActiveStudentId();
+        const gradeId = getProfileGrade();
+        const manager = window.LicenseManager;
 
-
-        if (!studentId) {
-
+        if (!studentId || !gradeId || !manager) {
             return [];
-
         }
-
 
         try {
-
             if (
-                window.LicenseManager &&
-                typeof LicenseManager.getProfileLicenses ===
-                    "function"
+                typeof manager.hasValidRemoteEntitlement === "function" &&
+                manager.hasValidRemoteEntitlement(gradeId) &&
+                typeof manager.getVerifiedRemoteEntitlementClaims === "function"
             ) {
-
-                return (
-                    LicenseManager.getProfileLicenses(
-                        studentId
-                    ) || []
-                );
-
+                const claims = manager.getVerifiedRemoteEntitlementClaims();
+                if (claims &&
+                    String(claims.studentId || "").trim() === studentId &&
+                    claims.gradeScope === gradeId) {
+                    return [claims];
+                }
             }
 
-        }
-        catch (error) {
-
+            if (typeof manager.getProfileLicenses === "function") {
+                return (manager.getProfileLicenses(studentId) || []).filter(
+                    function (license) {
+                        return license && license.gradeId === gradeId;
+                    }
+                );
+            }
+        } catch (error) {
             console.error(
                 "Activation Gate: Profile licenses read failed.",
                 error
             );
-
         }
-
 
         return [];
 
