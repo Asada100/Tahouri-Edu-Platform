@@ -404,6 +404,36 @@
             })
         });
     }
-    window.TahouriLicenseClient = { activate, health, status, syncLearningData, linkGoogleIdentity, requestPairing, requestPairingChallenge, decidePairing, pairingStatus, recoverApprovedPairingEntitlement, claimLegacyMigration, claimLegacyMigrationCode, cancelPairing, listPendingPairings, listBoundDeviceSlots, requestDeviceRevocationChallenge, executeDeviceRevocation };
+    async function recoverIdentityBoundDeviceEntitlement(gradeId) {
+        const sessionToken = window.TahouriStudentIdentity &&
+            typeof window.TahouriStudentIdentity.getSessionToken === "function"
+            ? window.TahouriStudentIdentity.getSessionToken() : "";
+        if (!sessionToken) return { ok: false, valid: false, reason: "student_identity_required" };
+        const identity = await window.TahouriDeviceIdentity.getOrCreate();
+        const deviceType = detectDeviceType();
+        const keyFingerprint = await publicKeyFingerprint(identity.publicKey);
+        const proof = {
+            purpose: "tahouri-identity-device-entitlement-recovery-v1",
+            studentId: String(window.ProfileManager?.get?.()?.studentId || "").trim(),
+            gradeId: String(gradeId || "").trim(),
+            deviceType,
+            installationId: identity.installationId,
+            keyFingerprint
+        };
+        if (!proof.studentId || !proof.gradeId) {
+            return { ok: false, valid: false, reason: "student_profile_required" };
+        }
+        const signed = await signedPayload(proof);
+        return request("/licenses/identity-device-recovery", {
+            method: "POST",
+            headers: { Authorization: "Bearer " + sessionToken },
+            body: JSON.stringify({
+                gradeId: proof.gradeId, deviceType,
+                installationId: identity.installationId,
+                keyFingerprint, deviceSignature: signed.signature
+            })
+        });
+    }
+    window.TahouriLicenseClient = { activate, health, status, syncLearningData, linkGoogleIdentity, requestPairing, requestPairingChallenge, decidePairing, pairingStatus, recoverApprovedPairingEntitlement, claimLegacyMigration, claimLegacyMigrationCode, cancelPairing, listPendingPairings, listBoundDeviceSlots, requestDeviceRevocationChallenge, executeDeviceRevocation, recoverIdentityBoundDeviceEntitlement };
     console.log("Tahouri License Client v2.1 Ready");
 })();
