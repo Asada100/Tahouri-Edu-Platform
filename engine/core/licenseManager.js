@@ -2045,7 +2045,7 @@
                             claims.studentId === activeStudentId &&
                             claims.gradeScope === activeGradeId &&
                             claims.installationBinding === installationId &&
-                            claims.deviceType === (typeof window.TahouriLicenseClient.detectDeviceType === "function" ? window.TahouriLicenseClient.detectDeviceType() : claims.deviceType) &&
+                            ["phone", "computer"].includes(claims.deviceType) &&
                             claims.deviceKeyFingerprint === localDeviceKeyFingerprint &&
                             normalizeStudentId(currentProfile && currentProfile.studentId) === activeStudentId &&
                             window.TahouriEntitlementStore.write(recovered.entitlement)) {
