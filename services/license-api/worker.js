@@ -1124,6 +1124,73 @@ async function getDevicePairingStatus(request, env, headers) {
     approvedAt: row.approvedAt || null, entitlement }, 200, headers);
 }
 
+async function recoverIdentityBoundDeviceEntitlement(request, env, headers) {
+  if (!request.headers.get("Origin") || !allowedOrigin(request, env)) {
+    return error("مبدأ درخواست مجاز نیست.", 403, headers);
+  }
+  if (String(request.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase() !== "application/json") {
+    return error("نوع محتوا باید application/json باشد.", 415, headers);
+  }
+  const identity = await requireStudentIdentity(request, env);
+  if (!identity) return error("نشست ورود معتبر نیست؛ دوباره وارد شوید.", 401, headers);
+
+  const body = await bodyJson(request);
+  const deviceType = String(body.deviceType || "").trim().toLowerCase();
+  const installationId = validIdentifier(body.installationId, "installationId");
+  const keyFingerprint = bounded(body.keyFingerprint, 128, "keyFingerprint");
+  const gradeId = validIdentifier(body.gradeId, "gradeId");
+  if (!["phone", "computer"].includes(deviceType) ||
+      !/^[a-f0-9]{64}$/.test(keyFingerprint) || gradeId !== identity.gradeId) {
+    return error("هویت دستگاه یا پایهٔ پروفایل معتبر نیست.", 400, headers);
+  }
+
+  const now = Date.now();
+  const matches = await env.DB.prepare(`SELECT l.license_id AS licenseId,
+      l.product_id AS productId, l.student_id AS studentId, l.grade_id AS gradeId,
+      l.academic_year AS academicYear, l.valid_from AS validFrom,
+      l.valid_until AS validUntil, d.public_key_pem AS publicKeyPem,
+      d.bound_at AS boundAt
+    FROM licenses l
+    JOIN license_device_slots d ON d.license_id = l.license_id
+    WHERE l.student_id = ? AND l.grade_id = ?
+      AND l.status IN ('active', 'future') AND l.valid_from <= ? AND l.valid_until > ?
+      AND d.device_type = ? AND d.installation_id = ?
+      AND d.key_fingerprint = ? AND d.revoked_at IS NULL
+    ORDER BY l.valid_until DESC LIMIT 2`)
+    .bind(identity.studentId, identity.gradeId, now, now,
+      deviceType, installationId, keyFingerprint).all();
+  const rows = matches?.results || [];
+  if (rows.length !== 1 || !rows[0].publicKeyPem) {
+    return json({ ok: true, valid: false }, 200, headers);
+  }
+
+  const row = rows[0];
+  const proof = {
+    purpose: "tahouri-identity-device-entitlement-recovery-v1",
+    studentId: identity.studentId,
+    gradeId: identity.gradeId,
+    deviceType,
+    installationId,
+    keyFingerprint
+  };
+  try {
+    await verifyStoredDeviceSignature(row.publicKeyPem, body.deviceSignature, proof);
+  } catch (proofError) {
+    return error(proofError.message || "اثبات مالکیت دستگاه معتبر نیست.",
+      proofError.status || 401, headers);
+  }
+
+  const claims = await addDeviceLeaseClaims({
+    licenseId: row.licenseId, productId: row.productId,
+    academicYear: String(row.academicYear), gradeScope: row.gradeId,
+    studentId: row.studentId, validFrom: row.validFrom,
+    validUntil: row.validUntil, installationBinding: installationId,
+    deviceType, deviceKeyFingerprint: keyFingerprint, entitlementVersion: 1
+  }, { boundAt: row.boundAt });
+  const entitlement = await signEntitlement(claims, env);
+  return json({ ok: true, valid: true, entitlement }, 200, headers);
+}
+
 async function deviceBoundLicenseStatus(request, env, headers) {
   if (!request.headers.get("Origin") || !allowedOrigin(request, env)) {
     return error("مبدأ درخواست مجاز نیست.", 403, headers);
@@ -2149,6 +2216,8 @@ export default {
         return await claimLegacyDeviceMigration(request, env, headers);
       if (url.pathname === "/api/licenses/device-status" && request.method === "POST")
         return await deviceBoundLicenseStatus(request, env, headers);
+      if (url.pathname === "/api/licenses/identity-device-recovery" && request.method === "POST")
+        return await recoverIdentityBoundDeviceEntitlement(request, env, headers);
       if (url.pathname === "/api/learning-data/sync" && request.method === "POST")
         return await syncStudentLearningData(request, env, headers);
       if (url.pathname === "/api/licenses/status" && request.method === "GET")
