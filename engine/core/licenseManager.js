@@ -2041,7 +2041,8 @@
                     }
 
                     const recoveredVerification = await window.TahouriEntitlementVerifier.verifyEnvelope(
-                        recovered.entitlement
+                        recovered.entitlement,
+                        { allowExpiredLease: true }
                     );
                     if (!recoveredVerification || !recoveredVerification.valid ||
                         !recoveredVerification.claims) return false;

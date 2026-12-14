@@ -99,6 +99,9 @@
     async function verifyEnvelope(envelope, options) {
         options = options || {};
         const allowFuture = options.allowFuture === true;
+        // Pairing recovery may verify an expired lease as proof of the existing
+        // device binding before requesting a fresh signed lease online.
+        const allowExpiredLease = options.allowExpiredLease === true;
         if (!envelope || !envelope.claims || !envelope.signature) {
             return { valid: false, reason: "ساختار مجوز ناقص است." };
         }
@@ -163,7 +166,7 @@
                     !Number.isFinite(Number(claims.revocationEpoch)) ||
                     Number(claims.revocationEpoch) <= 0 ||
                     Number.isNaN(offlineLeaseExpiresAt.getTime()) ||
-                    now >= offlineLeaseExpiresAt.getTime()
+                    (!allowExpiredLease && now >= offlineLeaseExpiresAt.getTime())
                 ) {
                     return { valid: false, reason: "مهلت آفلاین یا شناسه جایگاه دستگاه معتبر نیست." };
                 }

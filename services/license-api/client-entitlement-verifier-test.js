@@ -150,7 +150,18 @@ async function main() {
     assert.equal(
         (await pinnedVerifier.verifyEnvelope(signedEnvelope(expiredLeaseClaims))).valid,
         false,
-        "An entitlement with an expired offline lease must be rejected."
+        "An entitlement with an expired offline lease must be rejected by default."
+    );
+    assert.equal(
+        (await pinnedVerifier.verifyEnvelope(signedEnvelope(expiredLeaseClaims), { allowExpiredLease: true })).valid,
+        true,
+        "Pairing recovery may verify the signature and binding of an expired lease before online renewal."
+    );
+    const malformedExpiredLeaseClaims = { ...expiredLeaseClaims, offlineLeaseExpiresAt: "not-a-date" };
+    assert.equal(
+        (await pinnedVerifier.verifyEnvelope(signedEnvelope(malformedExpiredLeaseClaims), { allowExpiredLease: true })).valid,
+        false,
+        "Recovery must not accept a malformed lease timestamp even when expiry is allowed."
     );
     const malformedSlotClaims = { ...leasedClaims, deviceSlotId: "not-a-slot-id" };
     assert.equal(
