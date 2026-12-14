@@ -27,6 +27,10 @@ const envDb = {
         try { return db.prepare(sql).get(...values) || null; }
         catch (error) { databaseError = error.message; throw error; }
       },
+      async all() {
+        try { return { results: db.prepare(sql).all(...values) }; }
+        catch (error) { databaseError = error.message; throw error; }
+      },
       async run() {
         try { return { meta: { changes: db.prepare(sql).run(...values).changes } }; }
         catch (error) { databaseError = error.message; throw error; }
