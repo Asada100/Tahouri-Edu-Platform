@@ -184,6 +184,7 @@
     }
     window.TahouriStudentIdentity = Object.freeze({
         isAuthenticated: () => !!token(),
+        getSessionToken: () => token(),
         mount, restore, syncLearningData,
         logout: async () => { try { await request("/identity/logout", { method:"POST" }); } finally { localStorage.removeItem(SESSION_KEY); } }
     });
