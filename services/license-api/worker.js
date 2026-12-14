@@ -1144,7 +1144,7 @@ async function recoverIdentityBoundDeviceEntitlement(request, env, headers) {
     return error("هویت دستگاه یا پایهٔ پروفایل معتبر نیست.", 400, headers);
   }
 
-  const now = Date.now();
+  const now = nowIso();
   const matches = await env.DB.prepare(`SELECT l.license_id AS licenseId,
       l.product_id AS productId, l.student_id AS studentId, l.grade_id AS gradeId,
       l.academic_year AS academicYear, l.valid_from AS validFrom,
