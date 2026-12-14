@@ -201,11 +201,14 @@ try {
         deviceSignature:recoverySignature })
     });
     assert.equal(wrongSession.status, 401, "Identity-bound recovery must reject missing student sessions.");
+    const tamperedSignatureBytes = Buffer.from(recoverySignature, "base64");
+    tamperedSignatureBytes[0] ^= 1;
+    const tamperedSignature = tamperedSignatureBytes.toString("base64");
     const tamperedProof = await fetch(base + "/api/licenses/identity-device-recovery", {
       method:"POST", headers:authHeaders,
       body:JSON.stringify({ gradeId:"grade6", deviceType:"computer",
         installationId:recoveryInstallationId, keyFingerprint:recoveryFingerprint,
-        deviceSignature:recoverySignature + "A" })
+        deviceSignature:tamperedSignature })
     });
     assert.equal(tamperedProof.status, 401, "Identity-bound recovery must reject invalid device signatures.");
     const existingStudentId = "stu_existing_001";
