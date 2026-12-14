@@ -246,7 +246,9 @@
 
     async function call(action, context, revision, datasets) {
         if (context.identity && window.TahouriStudentIdentity) {
-            return window.TahouriStudentIdentity.syncLearningData(action, revision, datasets);
+            return window.TahouriStudentIdentity.syncLearningData(
+                action, revision, datasets, context.studentId, context.gradeId
+            );
         }
         return window.TahouriLicenseClient.syncLearningData({
             action,
