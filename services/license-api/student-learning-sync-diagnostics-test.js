@@ -114,10 +114,57 @@ function testDailyStreakStatusMergesMonotonically() {
     assert.equal(twoWay.dailyStreak.days["2026-11-26"].completedAt, "2026-11-26T10:15:00.000Z");
 }
 
+
+async function testGoogleIdentityCannotSyncAnotherProfile() {
+    const identitySource = fs.readFileSync(
+        path.join(__dirname, "../../engine/core/tahouriStudentIdentity.js"), "utf8"
+    );
+    async function run(authenticatedProfile, expectedStudentId, expectedGradeId) {
+        const calls = [];
+        const storage = new Map([["Tahouri_Student_Identity_Session", "session-token"]]);
+        const window = { TahouriServiceConfig: { apiBaseUrl: "https://api.test" } };
+        const localStorage = {
+            getItem(key) { return storage.has(key) ? storage.get(key) : null; },
+            removeItem(key) { storage.delete(key); },
+            setItem(key, value) { storage.set(key, String(value)); }
+        };
+        const fetch = async (url, options) => {
+            calls.push({ url, method: options.method });
+            if (url.endsWith("/identity/me")) {
+                return { ok: true, status: 200, async json() { return { profile: authenticatedProfile }; } };
+            }
+            return { ok: true, status: 200, async json() { return { ok: true, revision: 1 }; } };
+        };
+        vm.runInNewContext(identitySource, {
+            window, localStorage, fetch, Promise, String, Error, JSON
+        }, { filename: "tahouriStudentIdentity.js" });
+        return { result: await window.TahouriStudentIdentity.syncLearningData(
+            "pull", 0, undefined, expectedStudentId, expectedGradeId
+        ), calls };
+    }
+
+    const mismatch = await run(
+        { studentId: "google-account-one", grade: "grade6" },
+        "local-profile-two", "grade6"
+    ).then(() => { throw new Error("Mismatched Google identity unexpectedly synced."); },
+        error => error);
+    assert.match(mismatch.message, /حساب گوگل واردشده با پروفایل فعال یکسان نیست/);
+
+    const match = await run(
+        { studentId: "google-account-one", grade: "grade6" },
+        "google-account-one", "grade6"
+    );
+    assert.equal(match.result.ok, true);
+    assert.deepEqual(match.calls.map(call => call.url.split("/").pop()), ["me", "learning-data"]);
+}
+
 (async () => {
     await testMissingVerifiedEntitlementIsVisible();
     await testSuccessfulFirstSyncExposesConfirmedRevision();
     testDailyStreakStatusMergesMonotonically();
+    await testGoogleIdentityCannotSyncAnotherProfile();
+    console.log("PASS: Google identity cannot pull data for a different active profile");
+    console.log("PASS: matching Google identity can sync its own profile");
     console.log("PASS: missing verified entitlement is visible to the profile UI");
     console.log("PASS: successful sync exposes only the server-confirmed revision");
     console.log("PASS: daily streak status and completion timestamp merge in two-way and three-way sync");
