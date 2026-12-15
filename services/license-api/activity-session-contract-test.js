@@ -100,7 +100,7 @@ const cases = [
         activity: { id: "classification-1", engine: "ClassificationEngine", classification: {} },
         engine: {
             getSessionState() { return { items: [{ id: "i1" }], categories: [{ id: "c1" }], placed: { i1: "c1" } }; },
-            activityData: null, content: null, handler: null,
+            activityData: { id: "classification-1" }, content: null, handler: null,
             restoreSession(data) {
                 if (!this.activityData) return false;
                 this.restored = data;
@@ -121,6 +121,7 @@ async function main() {
             // restore dispatch is selected by activityType, not a snapshot.kind tag.
             assert.ok(Array.isArray(snapshot.items), "classification: snapshot items");
             assert.ok(Array.isArray(snapshot.categories), "classification: snapshot categories");
+            assert.equal(snapshot.activity.id, item.activity.id, "classification: snapshot is bound to its activity");
         } else {
             assert.equal(snapshot.kind, item.kind, item.name + ": snapshot kind");
         }
@@ -193,7 +194,7 @@ async function main() {
     };
     assert.equal(await manager.restoreEngine(
         { id: "failed-word", engine: "WordPuzzleEngine" },
-        { activityType: "WordPuzzleEngine", engineState: { kind: "wordPuzzle" } }
+        { activityType: "WordPuzzleEngine", engineState: { kind: "wordPuzzle", activity: { id: "failed-word" } } }
     ), false, "wordPuzzle false restore is rejected");
     assert.equal(engines.WordPuzzleEngine.activity, priorWordPuzzleFields.activity, "failed wordPuzzle restore rolls back activity");
     assert.equal(engines.WordPuzzleEngine.state, priorWordPuzzleFields.state, "failed wordPuzzle restore rolls back state");
@@ -217,7 +218,7 @@ async function main() {
     await assert.rejects(
         manager.restoreEngine(
             { id: "throwing-word", engine: "WordPuzzleEngine" },
-            { activityType: "WordPuzzleEngine", engineState: { kind: "wordPuzzle" } }
+            { activityType: "WordPuzzleEngine", engineState: { kind: "wordPuzzle", activity: { id: "throwing-word" } } }
         ),
         /synthetic restore failure/
     );
@@ -418,7 +419,7 @@ async function main() {
     const priorActivityData = priorClassificationFields.activityData;
     assert.equal(await manager.restoreEngine(
         { id: "failed-classification", engine: "ClassificationEngine", classification: {} },
-        { activityType: "ClassificationEngine", engineState: { items: [{ id: "i" }], categories: [{ id: "c" }] } }
+        { activityType: "ClassificationEngine", engineState: { activity: { id: "failed-classification" }, items: [{ id: "i" }], categories: [{ id: "c" }] } }
     ), false, "classification false restore is rejected");
     assert.equal(context.ActivityManager.currentActivity, priorActivity, "failed classification restore preserves current activity");
     assert.equal(engines.ClassificationEngine.activityData, priorActivityData, "failed classification restore preserves engine activity data");
@@ -510,6 +511,80 @@ async function main() {
 
     const transferSource = read("engine/core/studentDataTransfer.js");
     assert.equal(transferSource.includes('key: "Tahouri_ActivitySession:'), false);
+
+    // Reproduce a saved quiz payload from a different activity.
+    const mismatchedActivity = { id: "divisibility-6", title: "بخش‌پذیری بر ۶", engine: "QuizEngine" };
+    const mismatchedSnapshot = {
+        activityType: "QuizEngine",
+        engineState: {
+            kind: "quiz",
+            activity: { id: "evenOdd", title: "زوج و فرد", engine: "QuizEngine" },
+            state: { started: true },
+            questions: [{ text: "عدد ۸۹۱ زوج است یا فرد؟", options: ["زوج", "فرد"] }],
+            currentQuestion: 0,
+            score: 0, correct: 0, wrong: 0
+        }
+    };
+    assert.equal(
+        await manager.restoreEngine(mismatchedActivity, mismatchedSnapshot),
+        false,
+        "quiz snapshot from another activity must be rejected"
+    );
+
+    // Resuming the mismatched outer session must clear it and start the
+    // selected activity through the normal application entry point.
+    let freshStartActivity = null;
+    context.App.resolveActivityById = id => ({ id, title: id, engine: "QuizEngine" });
+    context.App.startActivity = async activity => { freshStartActivity = activity; return true; };
+    storage.set(manager.storageKey(), {
+        version: manager.VERSION,
+        schemaVersion: manager.SCHEMA_VERSION,
+        profileId: "student-A",
+        activityId: "divisibility-6",
+        activityType: "QuizEngine",
+        status: "resumable",
+        engineState: mismatchedSnapshot.engineState
+    });
+    assert.equal(await manager.resume("divisibility-6"), true, "mismatched resume falls back to a fresh activity start");
+    assert.equal(freshStartActivity && freshStartActivity.id, "divisibility-6", "fresh start uses the selected activity");
+    assert.equal(storage.has(manager.storageKey()), false, "mismatched saved session is cleared before fresh start");
+
+    // Every engine must reject snapshots from another activity, including
+    // ClassificationEngine and WordPuzzleEngine (not just QuizEngine).
+    for (const engineName of ["ClassificationEngine", "WordPuzzleEngine"]) {
+        const matchingCase = cases.find(item => item.engineName === engineName);
+        const wrongActivitySnapshot = {
+            ...manager.snapshot(matchingCase.activity),
+            activity: { id: "different-activity" }
+        };
+        assert.equal(await manager.restoreEngine(matchingCase.activity, {
+            activityType: engineName,
+            engineState: wrongActivitySnapshot
+        }), false, engineName + ": mismatched activity snapshot is rejected");
+    }
+
+    // Older classification snapshots did not carry activity identity. They
+    // must not be restored; resume clears them and starts the selected lesson.
+    let legacyFreshStart = null;
+    context.App.resolveActivityById = id => ({
+        id, title: id, engine: "ClassificationEngine", classification: {}
+    });
+    context.App.startActivity = async activity => { legacyFreshStart = activity; return true; };
+    storage.set(manager.storageKey(), {
+        version: manager.VERSION,
+        schemaVersion: manager.SCHEMA_VERSION,
+        profileId: "student-A",
+        activityId: "classification-1",
+        activityType: "ClassificationEngine",
+        status: "resumable",
+        engineState: {
+            items: [{ id: "old-item" }],
+            categories: [{ id: "old-category" }]
+        }
+    });
+    assert.equal(await manager.resume("classification-1"), true, "legacy classification session starts fresh");
+    assert.equal(legacyFreshStart && legacyFreshStart.id, "classification-1", "legacy fallback starts selected classification activity");
+    assert.equal(storage.has(manager.storageKey()), false, "legacy classification session is cleared");
 
     console.log("PASS: six engine snapshot/restore contracts, JSON serialization, and profile-scoped local session storage");
 }
