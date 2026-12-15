@@ -99,6 +99,9 @@
     async function verifyEnvelope(envelope, options) {
         options = options || {};
         const allowFuture = options.allowFuture === true;
+        // Pairing recovery may verify an expired lease as proof of the existing
+        // device binding before requesting a fresh signed lease online.
+        const allowExpiredLease = options.allowExpiredLease === true;
         if (!envelope || !envelope.claims || !envelope.signature) {
             return { valid: false, reason: "ساختار مجوز ناقص است." };
         }
@@ -151,6 +154,23 @@
             }
 
             const now = Date.now();
+
+            // New device-bound entitlements carry a server-signed offline lease.
+            // Legacy envelopes remain readable during migration and are upgraded
+            // through the proof-bound online status endpoint.
+            if (claims.offlineLeaseExpiresAt !== undefined) {
+                const offlineLeaseExpiresAt = new Date(claims.offlineLeaseExpiresAt);
+                if (
+                    typeof claims.deviceSlotId !== "string" ||
+                    !/^[a-f0-9]{64}$/.test(claims.deviceSlotId) ||
+                    !Number.isFinite(Number(claims.revocationEpoch)) ||
+                    Number(claims.revocationEpoch) <= 0 ||
+                    Number.isNaN(offlineLeaseExpiresAt.getTime()) ||
+                    (!allowExpiredLease && now >= offlineLeaseExpiresAt.getTime())
+                ) {
+                    return { valid: false, reason: "مهلت آفلاین یا شناسه جایگاه دستگاه معتبر نیست." };
+                }
+            }
 
             if (now < validFrom.getTime()) {
                 if (!allowFuture) {

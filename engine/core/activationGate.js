@@ -461,237 +461,90 @@
     // =====================================
 
     function renderNoProfile() {
-
-        const gate =
-            createGate();
-
-
+        const gate = createGate();
         gate.innerHTML = `
-
-            <div style="
-                min-height:100%;
-                display:flex;
-                align-items:center;
-                justify-content:center;
-                font-family:'B Yekan',Tahoma,sans-serif;
-                box-sizing:border-box;
-                padding:20px;
-            ">
-
-                <div style="
-                    width:100%;
-                    max-width:600px;
-                    background:#ffffff;
-                    border-radius:20px;
-                    padding:32px 24px;
-                    box-sizing:border-box;
-                    text-align:center;
-                    box-shadow:0 5px 25px rgba(0,0,0,0.08);
-                ">
-
-                    <div style="
-                        font-size:48px;
-                        margin-bottom:12px;
-                    ">
-                        👤
-                    </div>
-
-                    <h1 style="
-                        margin:0 0 14px 0;
-                        color:#222;
-                        font-size:24px;
-                    ">
-                        پروفایل دانش‌آموز
+            <div style="min-height:100%;display:flex;align-items:center;justify-content:center;
+                font-family:'B Yekan',Tahoma,sans-serif;box-sizing:border-box;padding:20px;">
+                <div style="width:100%;max-width:600px;background:#fff;border-radius:20px;
+                    padding:32px 24px;box-sizing:border-box;text-align:center;
+                    box-shadow:0 5px 25px rgba(0,0,0,0.08);">
+                    <div style="font-size:48px;margin-bottom:12px;">👤</div>
+                    <h1 style="margin:0 0 14px;color:#222;font-size:24px;">
+                        ورود و بازیابی پروفایل دانش‌آموز
                     </h1>
-
-                    <p style="
-                        color:#666;
-                        line-height:2;
-                        font-size:15px;
-                        margin:0 0 22px 0;
-                    ">
-                        برای ورود به محیط آموزشی ابتدا
-                        یک پروفایل دانش‌آموز ایجاد کنید.
+                    <p style="color:#666;line-height:2;font-size:15px;margin:0 0 22px;">
+                        برای ساخت یا بازیابی پروفایل و پیشرفت آموزشی، با حساب گوگل دانش‌آموز وارد شوید.
                     </p>
-
-                    <button
-                        id="tahouriCreateProfileButton"
-                        type="button"
-                        style="
-                            width:100%;
-                            height:46px;
-                            border:0;
-                            border-radius:11px;
-                            background:#2563eb;
-                            color:#fff;
-                            font-family:'B Yekan',Tahoma,sans-serif;
-                            font-size:15px;
-                            font-weight:bold;
-                            cursor:pointer;
-                        "
-                    >
-                        👤 ایجاد پروفایل
-                    </button>
-
+                    <div id="tahouriStudentIdentityLogin"></div>
                 </div>
-
             </div>
-
         `;
-
-
-        const button =
-            gate.querySelector(
-                "#tahouriCreateProfileButton"
-            );
-
-
-        if (button) {
-
-            button.addEventListener(
-                "click",
-                function () {
-
-                    close();
-
-
-                    if (
-                        window.ProfileScreen &&
-                        typeof ProfileScreen.showCreate ===
-                            "function"
-                    ) {
-
-                        ProfileScreen.showCreate();
-
-                    }
-                    else if (
-                        window.ProfileScreen &&
-                        typeof ProfileScreen.showProfiles ===
-                            "function"
-                    ) {
-
-                        ProfileScreen.showProfiles();
-
-                    }
-
-                }
-            );
-
+        const identityContainer = gate.querySelector("#tahouriStudentIdentityLogin");
+        if (identityContainer && window.TahouriStudentIdentity &&
+            typeof window.TahouriStudentIdentity.mount === "function") {
+            window.TahouriStudentIdentity.mount(identityContainer);
         }
-
     }
 
 
-    // =====================================
-    // Profile License Status
-    // =====================================
-
-    function isCurrentProfileActivated(
-        gradeId
-    ) {
-
-        const studentId =
-            getActiveStudentId();
-
-
-        if (
-            !studentId ||
-            !gradeId
-        ) {
-
-            return false;
-
-        }
-
-
-        try {
-
-            if (
-                window.LicenseManager &&
-                typeof LicenseManager.isProfileActivated ===
-                    "function"
-            ) {
-
-                return LicenseManager.isProfileActivated(
-                    studentId,
-                    gradeId
-                );
-
-            }
-
-
-            if (
-                window.LicenseManager &&
-                typeof LicenseManager.isGradeActivated ===
-                    "function"
-            ) {
-
-                return LicenseManager.isGradeActivated(
-                    gradeId,
-                    studentId
-                );
-
-            }
-
-        }
-        catch (error) {
-
-            console.error(
-                "Activation Gate: Profile license status failed.",
-                error
-            );
-
-        }
-
-
-        return false;
-
-    }
-
-
-    // =====================================
     // Current Profile Licenses
     // =====================================
 
+    function isCurrentProfileActivated(gradeId) {
+
+        const studentId = getActiveStudentId();
+        const manager = window.LicenseManager;
+
+        if (!studentId || !gradeId || !manager ||
+            typeof manager.isProfileActivated !== "function") {
+            return false;
+        }
+
+        return manager.isProfileActivated(studentId, gradeId) === true;
+
+    }
+
+
+    // Return licenses for this profile's current grade. In remote mode the
+    // verified signed entitlement is the license record; it is not stored in
+    // the legacy LocalStorage license list.
     function getCurrentProfileLicenses() {
 
-        const studentId =
-            getActiveStudentId();
+        const studentId = getActiveStudentId();
+        const gradeId = getProfileGrade();
+        const manager = window.LicenseManager;
 
-
-        if (!studentId) {
-
+        if (!studentId || !gradeId || !manager) {
             return [];
-
         }
-
 
         try {
-
             if (
-                window.LicenseManager &&
-                typeof LicenseManager.getProfileLicenses ===
-                    "function"
+                typeof manager.hasValidRemoteEntitlement === "function" &&
+                manager.hasValidRemoteEntitlement(gradeId) &&
+                typeof manager.getVerifiedRemoteEntitlementClaims === "function"
             ) {
-
-                return (
-                    LicenseManager.getProfileLicenses(
-                        studentId
-                    ) || []
-                );
-
+                const claims = manager.getVerifiedRemoteEntitlementClaims();
+                if (claims &&
+                    String(claims.studentId || "").trim() === studentId &&
+                    claims.gradeScope === gradeId) {
+                    return [claims];
+                }
             }
 
-        }
-        catch (error) {
-
+            if (typeof manager.getProfileLicenses === "function") {
+                return (manager.getProfileLicenses(studentId) || []).filter(
+                    function (license) {
+                        return license && license.gradeId === gradeId;
+                    }
+                );
+            }
+        } catch (error) {
             console.error(
                 "Activation Gate: Profile licenses read failed.",
                 error
             );
-
         }
-
 
         return [];
 

@@ -22,25 +22,57 @@ const profile = {
     gradeId: "grade6"
 };
 const installationId = "preview-entitlement-installation";
+values.set("Tahouri_Installation_Id_v1", installationId);
 let entitlement;
+let recoveredEntitlement;
+let refreshedEntitlement;
+let recoveryCalls = 0;
+let statusCalls = 0;
+let storeWriteCalls = 0;
+const publicKeyPem = "-----BEGIN PUBLIC KEY-----\\nAQ==\\n-----END PUBLIC KEY-----";
 const window = {
     ProfileManager: { get: () => profile },
     TahouriServiceConfig: { mode: "preview" },
+    TahouriDeviceIdentity: {
+        getOrCreate: async () => ({ installationId, publicKey: publicKeyPem })
+    },
+    TahouriLicenseClient: {
+        recoverApprovedPairingEntitlement: async () => {
+            recoveryCalls += 1;
+            return { status: "approved", entitlement: recoveredEntitlement };
+        },
+        status: async licenseId => {
+            statusCalls += 1;
+            assert.equal(licenseId, recoveredEntitlement.claims.licenseId);
+            return { valid: true, entitlement: refreshedEntitlement };
+        }
+    },
     TahouriEntitlementStore: {
-        readAll: () => [entitlement],
-        read: () => entitlement
+        readAll: () => [entitlement].filter(Boolean),
+        read: () => entitlement,
+        write: value => { storeWriteCalls += 1; entitlement = value; return true; }
     },
     TahouriEntitlementVerifier: {
-        verifyEnvelope: async envelope => ({
-            valid: envelope === entitlement,
-            claims: envelope && envelope.claims,
-            reason: "invalid_signature"
-        })
+        verifyEnvelope: async (envelope, options) => {
+            const expiry = Date.parse(envelope && envelope.claims && envelope.claims.offlineLeaseExpiresAt || "");
+            const expiredLeaseRejected = Number.isFinite(expiry) && expiry <= Date.now() &&
+                !(options && options.allowExpiredLease === true);
+            const knownEnvelope = envelope === entitlement || envelope === recoveredEntitlement || envelope === refreshedEntitlement;
+            return {
+                valid: knownEnvelope && !expiredLeaseRejected,
+                claims: envelope && envelope.claims,
+                reason: expiredLeaseRejected ? "مهلت آفلاین مجوز پایان یافته است." : "invalid_signature"
+            };
+        }
     },
-    crypto: { randomUUID: () => installationId }
+    crypto: {
+        randomUUID: () => installationId,
+        subtle: { digest: async () => new Uint8Array(32).buffer }
+    }
 };
 const context = {
     window,
+    atob: value => Buffer.from(value, "base64").toString("binary"),
     localStorage,
     Date,
     Math,
@@ -61,6 +93,9 @@ async function main() {
             gradeScope: "grade6",
             academicYear: currentAcademicYear,
             installationBinding: installationId,
+            deviceSlotId: "a".repeat(64),
+            revocationEpoch: 1,
+            offlineLeaseExpiresAt: new Date(now + 86400000).toISOString(),
             validFrom: new Date(now - 60000).toISOString(),
             validUntil: new Date(now + 86400000).toISOString()
         },
@@ -89,7 +124,43 @@ async function main() {
         "A Preview entitlement bound to another installation must not be accepted.");
     assert.equal(wrongDeviceStatus.status, "invalid");
 
-    console.log("Preview remote profile entitlement status test: PASS");
+    entitlement = null;
+    recoveredEntitlement = {
+        claims: {
+            licenseId: "lic_preview_pairing_recovery",
+            productId: "tahouri-edu",
+            entitlementVersion: 1,
+            studentId: profile.studentId,
+            gradeScope: "grade6",
+            academicYear: currentAcademicYear,
+            installationBinding: installationId,
+            deviceType: "phone",
+            deviceKeyFingerprint: "0".repeat(64),
+            deviceSlotId: "b".repeat(64),
+            revocationEpoch: 1,
+            offlineLeaseExpiresAt: new Date(now - 3 * 86400000).toISOString(),
+            validFrom: new Date(now - 60000).toISOString(),
+            validUntil: new Date(now + 30 * 86400000).toISOString()
+        },
+        signature: "verified-pairing-recovery-test-double"
+    };
+    refreshedEntitlement = {
+        claims: {
+            ...recoveredEntitlement.claims,
+            offlineLeaseExpiresAt: new Date(now + 3 * 86400000).toISOString()
+        },
+        signature: "verified-refreshed-entitlement-test-double"
+    };
+
+    const recovered = await window.LicenseManager.initializeRemoteEntitlement();
+    assert.equal(recovered, true,
+        "Preview must recover an already-approved entitlement for this paired device when no local copy exists.");
+    assert.equal(recoveryCalls, 1, "The approved pairing recovery endpoint must be called once.");
+    assert.equal(statusCalls, 1, "An expired recovered lease must be renewed online for the same bound device.");
+    assert.equal(storeWriteCalls, 1, "The refreshed signed entitlement must be written to the secure store.");
+    assert.equal(entitlement, refreshedEntitlement, "The refreshed entitlement, not the expired recovery copy, must become the local stored copy.");
+
+    console.log("Preview remote profile entitlement and approved-pairing recovery tests: PASS");
 }
 
 main().catch(error => {
