@@ -409,7 +409,13 @@
             typeof window.TahouriStudentIdentity.getSessionToken === "function"
             ? window.TahouriStudentIdentity.getSessionToken() : "";
         if (!sessionToken) return { ok: false, valid: false, reason: "student_identity_required" };
-        const identity = await window.TahouriDeviceIdentity.getOrCreate();
+        if (!window.TahouriDeviceIdentity ||
+            typeof window.TahouriDeviceIdentity.getExisting !== "function" ||
+            typeof window.TahouriDeviceIdentity.sign !== "function") {
+            return { ok: false, valid: false, reason: "safe_device_identity_unavailable" };
+        }
+        const identity = await window.TahouriDeviceIdentity.getExisting();
+        if (!identity) return { ok: false, valid: false, reason: "existing_device_identity_missing" };
         const deviceType = detectDeviceType();
         const keyFingerprint = await publicKeyFingerprint(identity.publicKey);
         const proof = {
@@ -423,7 +429,10 @@
         if (!proof.studentId || !proof.gradeId) {
             return { ok: false, valid: false, reason: "student_profile_required" };
         }
-        const signed = await signedPayload(proof);
+        const signed = await window.TahouriDeviceIdentity.sign(JSON.stringify(proof));
+        if (signed.installationId !== identity.installationId) {
+            return { ok: false, valid: false, reason: "device_identity_mismatch" };
+        }
         return request("/licenses/identity-device-recovery", {
             method: "POST",
             headers: { Authorization: "Bearer " + sessionToken },
