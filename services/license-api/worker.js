@@ -34,11 +34,16 @@ function cookieHeader(value, maxAge) {
 }
 function allowedOrigin(request, env) {
   const origin = request.headers.get("Origin");
-  const requestOrigin = new URL(request.url).origin;
+  const url = new URL(request.url);
   const configured = [env.ADMIN_ORIGIN, env.APP_ORIGIN, env.APP_ORIGIN_EXTRA]
     .flatMap(value => String(value || "").split(",").map(item => item.trim()))
     .filter(Boolean);
-  const allowed = [requestOrigin, ...configured];
+  const legacyRecoveryOrigin =
+    env.SERVICE_ENVIRONMENT === "pr141-legacy-migration-isolated-test" &&
+    url.pathname === "/api/licenses/identity-device-recovery"
+      ? "https://d3213568.tahouri-pr141-isolated-preview.pages.dev"
+      : null;
+  const allowed = [url.origin, ...configured, legacyRecoveryOrigin].filter(Boolean);
   return origin && allowed.includes(origin) ? origin : null;
 }
 function corsHeaders(request, env) {
