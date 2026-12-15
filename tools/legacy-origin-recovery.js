@@ -6,7 +6,7 @@
   "use strict";
 
   const LEGACY_ORIGIN = "https://d3213568.tahouri-pr141-isolated-preview.pages.dev";
-  const ASSET_BASE = "https://implementation-one-phone-one-pc.tahouri-pr141-isolated-preview.pages.dev";
+  const ASSET_BASE = "https://implementation-one-phone-one.tahouri-pr141-isolated-preview.pages.dev";
   const EXPECTED_API = "https://tahouri-pr141-legacy-migration-e2e-20261122.asadtahouri1986.workers.dev/api";
   const RUN_KEY = "__tahouriPr141LegacyRecoveryRunning";
 
