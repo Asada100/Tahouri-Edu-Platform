@@ -221,6 +221,14 @@ const Screen = {
 
                     </button>
 
+                    <button
+                        id="guardianBtn"
+                        type="button">
+
+                        👨‍👩‍👧‍👦 ورود والدین
+
+                    </button>
+
 
                     <button
                         id="dashboardBtn"
@@ -240,6 +248,8 @@ const Screen = {
                     </button>
 
                 </div>
+
+                <section id="guardianLinkApproval" hidden aria-live="polite"></section>
 
             </div>
 
@@ -334,6 +344,17 @@ const Screen = {
 
         }
 
+        const guardianButton = document.getElementById("guardianBtn");
+        if (guardianButton) {
+            guardianButton.onclick = function () {
+                if (typeof GuardianScreen !== "undefined" && typeof GuardianScreen.show === "function") {
+                    GuardianScreen.show();
+                } else {
+                    console.error("GuardianScreen Not Available");
+                }
+            };
+        }
+
 
         // =====================================
         // DASHBOARD
@@ -411,6 +432,11 @@ const Screen = {
 
         }
 
+
+        if (typeof TahouriGuardianLinkApproval !== "undefined" &&
+            typeof TahouriGuardianLinkApproval.renderHome === "function") {
+            TahouriGuardianLinkApproval.renderHome();
+        }
 
         console.log(
             "Home Screen Displayed"
