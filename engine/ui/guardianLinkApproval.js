@@ -5,7 +5,8 @@
  async function renderHome(){
   if(refreshTimer){clearTimeout(refreshTimer);refreshTimer=null;}
   const panel=document.getElementById("guardianLinkApproval");
-  if(!panel||!window.TahouriServiceConfig?.enabled||!window.TahouriStudentProgressSync)return;
+  const config=window.TahouriServiceConfig||{};
+  if(!panel||!config.enabled||config.guardianLinkApprovalEnabled!==true||!config.guardianApiBaseUrl||!window.TahouriStudentProgressSync)return;
   const profile=window.ProfileManager?.get?.();
   if(!profile?.studentId)return;
   try{
