@@ -194,6 +194,8 @@ async function main() {
         expiresAt: migrationChallenge.expiresAt
     }, "The migration client must sign the exact server challenge context.");
 
+    assert.match(profileScreenSource, /if \(!ProfileManager\.hasProfile\(\)\)/,
+        "An empty ProfileManager sentinel must render the first-profile creation state.");
     assert.match(profileScreenSource, /legacyDeviceMigrationPanel/,
         "The profile screen must expose the legacy migration handoff only in its migration state.");
     assert.match(profileScreenSource, /claimLegacyMigrationFromProfile/,
