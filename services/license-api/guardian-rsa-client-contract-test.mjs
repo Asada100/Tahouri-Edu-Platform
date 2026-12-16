@@ -39,4 +39,4 @@ assert.match(worker, /access-control-allow-headers": "Content-Type, Authorizatio
 assert.match(html, /engine\/core\/guardianClient\.js/);
 assert.match(html, /engine\/ui\/guardianLinkApproval\.js/);
 
-console.log("Guardian RSA client/UI contract: PASS (18 assertions)");
+console.log("Guardian RSA client/UI contract: PASS (22 assertions)");
