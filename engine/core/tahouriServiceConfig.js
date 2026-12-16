@@ -18,6 +18,8 @@
         productId: "tahouri-edu",
         entitlementVersion: 1,
         studentProgressSyncEnabled: false, // enabled only by the isolated PR141 preview configurator
+        // Guardian API stays unset unless a non-production preview explicitly configures it.
+        guardianApiBaseUrl: "",
 
         // The public key is served over HTTPS by the production License API.
         // Never place the private signing key in client-side files.
