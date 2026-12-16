@@ -25,6 +25,7 @@ CREATE INDEX idx_guardian_link_requests_student_pending
 
 -- Nonces are stored as SHA-256 hashes and bound to the exact RSA device slot.
 CREATE TABLE guardian_link_proof_challenges (
+  challenge_id TEXT NOT NULL UNIQUE,
   nonce_hash TEXT PRIMARY KEY,
   license_id TEXT NOT NULL,
   student_id TEXT NOT NULL,
