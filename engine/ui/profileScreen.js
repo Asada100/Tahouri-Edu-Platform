@@ -24,7 +24,7 @@ const ProfileScreen = {
 
         const profile = ProfileManager.get();
 
-        if (!profile) {
+        if (!ProfileManager.hasProfile()) {
             app.innerHTML = `
 <div class="screen profile-screen">
     <h1>👤 پروفایل</h1>
