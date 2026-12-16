@@ -2521,7 +2521,7 @@ export default {
         if (!allowedOrigin(request, env)) return new Response(null, { status: 403 });
         return new Response(null, { status: 204, headers: { ...headers,
           "access-control-allow-methods": "GET,POST,OPTIONS",
-          "access-control-allow-headers": "Content-Type",
+          "access-control-allow-headers": "Content-Type, Authorization",
           "access-control-max-age": "600" } });
       }
       if (url.pathname === "/api/public-key" && request.method === "GET") {
