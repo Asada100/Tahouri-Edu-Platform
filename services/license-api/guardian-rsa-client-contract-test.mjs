@@ -40,3 +40,9 @@ assert.match(html, /engine\/core\/guardianClient\.js/);
 assert.match(html, /engine\/ui\/guardianLinkApproval\.js/);
 
 console.log("Guardian RSA client/UI contract: PASS (22 assertions)");
+
+const previewConfig = await read("../../engine/core/guardianPreviewConfig.js");
+assert.match(previewConfig, /tahouri-pr141-isolated-preview\.pages\.dev/);
+assert.match(previewConfig, /guardianLinkApprovalEnabled:\s*true/);
+assert.match(previewConfig, /tahouri-guardian-rsa-e2e-20261216\.asadtahouri1986\.workers\.dev\/api/);
+assert.match(html, /engine\/core\/guardianPreviewConfig\.js/);
