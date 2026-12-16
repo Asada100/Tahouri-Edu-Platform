@@ -10,7 +10,7 @@ const managerSource = fs.readFileSync(path.join(root, "licenseManager.js"), "utf
 const clientSource = fs.readFileSync(path.join(root, "tahouriLicenseClient.js"), "utf8");
 const profileScreenSource = fs.readFileSync(path.resolve(__dirname, "../../engine/ui/profileScreen.js"), "utf8");
 
-assert.match(profileScreenSource, /if \(!ProfileManager\\.hasProfile\(\)\)/,
+assert.match(profileScreenSource, /if \(!ProfileManager\.hasProfile\(\)\)/,
     "An empty ProfileManager sentinel must render the first-profile creation state.");
 
 const storageValues = new Map();
