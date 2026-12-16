@@ -1,4 +1,4 @@
-// Isolated guardian UI preview only. This script is inert outside the dedicated
+// Isolated guardian UI preview only (Cloudflare Pages preview deployment). This script is inert outside the dedicated
 // Cloudflare Pages preview project and never changes production configuration.
 (function () {
     "use strict";
