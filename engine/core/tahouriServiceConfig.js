@@ -20,6 +20,7 @@
         studentProgressSyncEnabled: false, // enabled only by the isolated PR141 preview configurator
         // Guardian API stays unset unless a non-production preview explicitly configures it.
         guardianApiBaseUrl: "",
+        guardianLinkApprovalEnabled: false, // enabled only by an isolated preview configurator
 
         // The public key is served over HTTPS by the production License API.
         // Never place the private signing key in client-side files.
