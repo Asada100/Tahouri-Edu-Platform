@@ -15,6 +15,11 @@ on:
       - "engine/core/studentDataTransfer.js"
       - "engine/core/statisticsManager.js"
       - "engine/core/studentLearningSync.js"
+      - "engine/core/guardianClient.js"
+      - "engine/core/tahouriStudentProgressSync.js"
+      - "engine/ui/guardianScreen.js"
+      - "engine/ui/guardianLinkApproval.js"
+      - "engine/ui/screen.js"
       - "engine/core/tahouriDeviceIdentity-test.html"
       - "services/license-api/device-identity-test-server.mjs"
       - ".github/scripts/device-identity-browser-test.js"
@@ -31,6 +36,11 @@ on:
       - "engine/core/studentDataTransfer.js"
       - "engine/core/statisticsManager.js"
       - "engine/core/studentLearningSync.js"
+      - "engine/core/guardianClient.js"
+      - "engine/core/tahouriStudentProgressSync.js"
+      - "engine/ui/guardianScreen.js"
+      - "engine/ui/guardianLinkApproval.js"
+      - "engine/ui/screen.js"
       - ".github/workflows/license-api-ci.yml"
 
 permissions:
@@ -70,6 +80,9 @@ jobs:
 
       - name: Unified guardian RSA lifecycle end-to-end test
         run: node guardian-rsa-unification-e2e-test.mjs
+
+      - name: Guardian RSA client and UI contract test
+        run: node guardian-rsa-client-contract-test.mjs
 
       - name: Install isolated browser test runner
         run: |
