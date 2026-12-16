@@ -81,6 +81,40 @@
   const deviceSignature=await sign(proof,who.local);
   return request("/students/progress/sync",{...proof,deviceSignature});
  }
+
+ async function guardianProof(action,requestId="",decision=""){
+  const who=await identity();
+  const challenge=await request("/students/guardian-link-requests/challenge",{
+   licenseId:who.licenseId,deviceType:who.deviceType,
+   installationId:who.installationId,keyFingerprint:who.keyFingerprint
+  });
+  const payload={
+   purpose:action==="pending"?"pending":"resolve",
+   requestId:String(requestId||""),decision:String(decision||""),
+   challengeId:challenge.challengeId,nonce:challenge.nonce,
+   licenseId:who.licenseId,studentId:who.studentId,deviceType:who.deviceType,
+   installationId:who.installationId,keyFingerprint:who.keyFingerprint,
+   issuedAt:challenge.issuedAt
+  };
+  const signature=await sign(payload,who.local);
+  return {
+   challengeId:payload.challengeId,nonce:payload.nonce,licenseId:payload.licenseId,
+   studentId:payload.studentId,deviceType:payload.deviceType,
+   installationId:payload.installationId,keyFingerprint:payload.keyFingerprint,
+   issuedAt:payload.issuedAt,signature,
+   ...(action==="resolve"?{requestId:String(requestId),decision:String(decision)}:{})
+  };
+ }
+ async function getGuardianLinkRequests(){
+  const proof=await guardianProof("pending");
+  return request("/students/guardian-link-requests/pending",proof);
+ }
+ async function resolveGuardianLinkRequest(requestId,decision){
+  if(!/^[A-Za-z0-9._:-]{1,128}$/.test(String(requestId||""))||
+   !["approve","reject"].includes(decision))throw new Error("درخواست یا تصمیم معتبر نیست.");
+  const proof=await guardianProof("resolve",requestId,decision);
+  return request("/students/guardian-link-requests/resolve",proof);
+ }
  let timer=null;
  function schedule(){
   if(!enabled())return;
@@ -93,6 +127,6 @@
     .catch(error=>console.warn("Tahouri progress sync deferred:",error.message));
   },1800);
  }
- window.TahouriStudentProgressSync=Object.freeze({sync,schedule});
+ window.TahouriStudentProgressSync=Object.freeze({sync,schedule,getGuardianLinkRequests,resolveGuardianLinkRequest});
  console.log("Tahouri Student Progress Sync v2 Ready (PR141 RSA)");
 })();
