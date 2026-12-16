@@ -68,6 +68,9 @@ jobs:
       - name: Local HTTP Worker route end-to-end test
         run: node worker-http-e2e-test.mjs
 
+      - name: Unified guardian RSA lifecycle end-to-end test
+        run: node guardian-rsa-unification-e2e-test.mjs
+
       - name: Install isolated browser test runner
         run: |
           npm install --no-save --package-lock=false --ignore-scripts playwright@1.65.1
