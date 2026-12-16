@@ -984,6 +984,35 @@ async function guardianIdentity(request, env) {
   return row;
 }
 
+
+async function guardianStudentLinks(request, env, headers) {
+  const guardian = await guardianIdentity(request, env);
+  if (!guardian) return json({ ok: false, authenticated: false }, 401, headers);
+  const links = await env.DB.prepare(
+    "SELECT s.student_id AS studentId, s.full_name AS fullName, s.grade_id AS gradeId, l.relationship AS relationship, l.created_at AS linkedAt FROM guardian_student_links l JOIN student_accounts s ON s.student_id = l.student_id WHERE l.guardian_account_id = ? AND l.status = 'active' AND s.status = 'active' ORDER BY l.created_at"
+  ).bind(guardian.guardianAccountId).all();
+  return json({ ok: true, students: links.results || [] }, 200, headers);
+}
+
+async function guardianStudentReport(request, env, studentId, headers) {
+  const guardian = await guardianIdentity(request, env);
+  if (!guardian) return json({ ok: false, authenticated: false }, 401, headers);
+  const link = await env.DB.prepare(
+    "SELECT 1 AS allowed FROM guardian_student_links l JOIN student_accounts s ON s.student_id = l.student_id WHERE l.guardian_account_id = ? AND l.student_id = ? AND l.status = 'active' AND s.status = 'active' LIMIT 1"
+  ).bind(guardian.guardianAccountId, studentId).first();
+  if (!link) return error("گزارش این دانش‌آموز در دسترس نیست.", 404, headers);
+  const rows = await env.DB.prepare(
+    "SELECT snapshot_id AS snapshotId, schema_version AS schemaVersion, snapshot_date AS snapshotDate, payload_json AS payloadJson, created_at AS createdAt FROM student_progress_snapshots WHERE student_id = ? ORDER BY created_at DESC LIMIT 30"
+  ).bind(studentId).all();
+  const reports = (rows.results || []).map(row => {
+    let payload = null;
+    try { payload = JSON.parse(row.payloadJson); } catch { /* malformed legacy snapshot remains unavailable */ }
+    return { snapshotId: row.snapshotId, schemaVersion: row.schemaVersion,
+      snapshotDate: row.snapshotDate, createdAt: row.createdAt, report: payload };
+  });
+  return json({ ok: true, available: reports.length > 0, studentId, reports }, 200, headers);
+}
+
 const GUARDIAN_LINK_REQUEST_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 async function createGuardianLinkRequest(request, env, headers) {
@@ -2505,6 +2534,12 @@ export default {
       if (url.pathname === "/api/students/guardian-link-requests/challenge" && request.method === "POST") return await createGuardianLinkProofChallenge(request, env, headers);
       if (url.pathname === "/api/students/guardian-link-requests/pending" && request.method === "POST") return await listStudentGuardianLinkRequests(request, env, headers);
       if (url.pathname === "/api/students/guardian-link-requests/resolve" && request.method === "POST") return await resolveStudentGuardianLinkRequest(request, env, headers);
+      if (url.pathname === "/api/guardians/students" && request.method === "GET") return await guardianStudentLinks(request, env, headers);
+      if (url.pathname.startsWith("/api/guardians/students/") && url.pathname.endsWith("/report") && request.method === "GET") {
+        const studentId = decodeURIComponent(url.pathname.slice("/api/guardians/students/".length, -"/report".length));
+        if (!/^[A-Za-z0-9._:-]{1,128}$/.test(studentId)) return error("شناسه دانش‌آموز معتبر نیست.", 400, headers);
+        return await guardianStudentReport(request, env, studentId, headers);
+      }
       if (url.pathname === "/api/guardians/otp/request" && request.method === "POST") return await guardianOtpRequest(request, env, headers);
       if (url.pathname === "/api/guardians/otp/verify" && request.method === "POST") return await guardianOtpVerify(request, env, headers);
       if (url.pathname === "/api/guardians/session" && request.method === "GET") return await guardianSession(request, env, headers);
