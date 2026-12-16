@@ -8,6 +8,10 @@ const vm = require("node:vm");
 const root = path.resolve(__dirname, "../../engine/core");
 const managerSource = fs.readFileSync(path.join(root, "licenseManager.js"), "utf8");
 const clientSource = fs.readFileSync(path.join(root, "tahouriLicenseClient.js"), "utf8");
+const profileScreenSource = fs.readFileSync(path.resolve(__dirname, "../../engine/ui/profileScreen.js"), "utf8");
+
+assert.ok(profileScreenSource.includes("if (!ProfileManager.hasProfile())"),
+    "An empty ProfileManager sentinel must render the first-profile creation state.");
 
 const storageValues = new Map();
 const localStorage = {
