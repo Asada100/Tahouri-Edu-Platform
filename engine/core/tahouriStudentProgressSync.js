@@ -82,9 +82,18 @@
   return request("/students/progress/sync",{...proof,deviceSignature});
  }
 
+ async function requestGuardian(path,body){
+  const base=String(window.TahouriServiceConfig?.guardianApiBaseUrl||"").replace(/\/$/,"");
+  if(!/^https:\/\//i.test(base))throw new Error("سرویس والدین برای این محیط فعال نشده است.");
+  const response=await fetch(base+path,{method:"POST",cache:"no-store",credentials:"omit",
+   headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+  const data=await response.json().catch(()=>({}));
+  if(!response.ok)throw new Error(data.message||"تأیید درخواست والد انجام نشد.");
+  return data;
+ }
  async function guardianProof(action,requestId="",decision=""){
   const who=await identity();
-  const challenge=await request("/students/guardian-link-requests/challenge",{
+  const challenge=await requestGuardian("/students/guardian-link-requests/challenge",{
    licenseId:who.licenseId,deviceType:who.deviceType,
    installationId:who.installationId,keyFingerprint:who.keyFingerprint
   });
@@ -107,13 +116,13 @@
  }
  async function getGuardianLinkRequests(){
   const proof=await guardianProof("pending");
-  return request("/students/guardian-link-requests/pending",proof);
+  return requestGuardian("/students/guardian-link-requests/pending",proof);
  }
  async function resolveGuardianLinkRequest(requestId,decision){
   if(!/^[A-Za-z0-9._:-]{1,128}$/.test(String(requestId||""))||
    !["approve","reject"].includes(decision))throw new Error("درخواست یا تصمیم معتبر نیست.");
   const proof=await guardianProof("resolve",requestId,decision);
-  return request("/students/guardian-link-requests/resolve",proof);
+  return requestGuardian("/students/guardian-link-requests/resolve",proof);
  }
  let timer=null;
  function schedule(){
