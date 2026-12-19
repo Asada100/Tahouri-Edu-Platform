@@ -11,12 +11,12 @@ const GOOGLE_CLIENT_ID = "93300166740-m19a3gvbbk3g30ersbj4polq9mlq6fi5.apps.goog
 const FIXTURE = {
   // Dedicated unused legacy-keyless phone slot in the isolated PR141 D1.
   // The complementary computer slot is already key-bound and must remain unchanged.
-  licenseId: "synthetic-license-2b15120c-7bb3-4909-b365-bade18184806",
-  studentId: "synthetic-student-72b8959b-c31c-4c3f-baf9-d57eb73a5844",
+  licenseId: "synthetic-live-migration-license-20261219-02",
+  studentId: "synthetic-live-migration-student-20261219-02",
   gradeId: "grade6",
   academicYear: "1405",
   deviceType: "phone",
-  installationId: "synthetic-legacy-phone-acceptance-20261123"
+  installationId: "synthetic-live-migration-phone-20261219-02"
 };
 
 const password = process.env.TAHOURI_TEST_ADMIN_PASSWORD;
@@ -84,17 +84,8 @@ async function main() {
       adminPassword: password
     }
   });
-  // The isolated D1 fixture is persistent across workflow runs. Once its legacy
-  // phone slot has been migrated, the same fixed fixture must not be migrated again
-  // or have its active key overwritten. The first successful migration is verified
-  // by the isolated D1 acceptance record; subsequent runs verify the safe rejection.
-  if (challenge.response.status === 409 &&
-      challenge.data.message === "جایگاه این نوع دستگاه خالی یا legacy-keyless دقیقاً منطبق نیست؛ دستگاه فعال قابل جایگزینی نیست.") {
-    console.log("PASS: previously migrated synthetic phone slot remains protected from replacement.");
-    console.log("PASS: complementary computer slot is not modified by challenge issuance.");
-    console.log("RESULT: isolated HTTP acceptance fixture was already migrated; replacement correctly rejected.");
-    return;
-  }
+  assert.notEqual(challenge.response.status, 409,
+    "The dedicated synthetic fixture was already consumed; seed a fresh fixture before rerunning acceptance.");
   assert.equal(challenge.response.status, 201,
     "Admin challenge issuance must succeed: " + JSON.stringify(challenge.data));
   const challengeData = challenge.data;
@@ -148,6 +139,24 @@ async function main() {
   assert.equal(entitlement.claims.deviceKeyFingerprint, keyFingerprint);
   assert(entitlement.claims.offlineLeaseExpiresAt, "Signed entitlement must include an offline lease.");
   assert(entitlement.signature, "Signed entitlement must include a signature.");
+  assert.equal(entitlement.claims.productId, "tahouri-edu");
+  assert.equal(entitlement.claims.gradeScope, FIXTURE.gradeId);
+  assert.equal(entitlement.claims.academicYear, FIXTURE.academicYear);
+  assert.equal(Number(entitlement.claims.entitlementVersion), 1);
+  assert.match(entitlement.claims.deviceSlotId || "", /^[a-f0-9]{64}$/);
+  assert(Number(entitlement.claims.revocationEpoch) > 0,
+    "Signed entitlement must carry a positive revocation epoch.");
+
+  const workerPublicKey = crypto.createPublicKey(publicKeyResponse.data.publicKeyPem);
+  const signatureValid = crypto.verify(
+    "RSA-SHA256",
+    Buffer.from(JSON.stringify(entitlement.claims)),
+    workerPublicKey,
+    Buffer.from(entitlement.signature, "base64")
+  );
+  assert.equal(signatureValid, true,
+    "Worker entitlement signature must verify against the public key fetched from the same deployed Worker.");
+  console.log("PASS: RSA-SHA256 entitlement signature verified against the deployed Worker public key.");
 
   const replay = await request("/api/licenses/legacy-migration/claim", {
     method: "POST", body: claimBody
