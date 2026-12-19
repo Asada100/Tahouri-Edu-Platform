@@ -63,6 +63,12 @@ jobs:
         working-directory: services/license-api
         run: npm run backup-recovery-test
 
+      - name: Multi-stage Classification regression checks
+        run: |
+          node --check engine/ui/classificationScreen.js
+          node --check tests/multistage-classification-engine.test.js
+          node tests/multistage-classification-engine.test.js
+
       - name: Word Puzzle regression checks
         run: |
           node --check engine/wordPuzzle/wordPuzzleEngine.js

@@ -80,3 +80,20 @@ At the beginning of each new conversation:
 - Persistent plan checkpoint is being committed as the first change.
 - No educational runtime code has been modified yet.
 - First task: end-to-end acceptance of the existing multi-stage classification activity.
+
+
+## Progress update — 2026-12-20
+
+### First activity audit: focused UI defect identified and corrected
+- Activity registry entry verified: `multiStageAnimalJourney` is indexed under Grade 6 / Science / Chapter 1 with the Classification engine.
+- Real activity content verified: three stages, each with its own title, instruction, categories, and mode (choice, choice, dragDrop).
+- UI defect: `classificationScreen.js` replaced the authored instruction for every drag/drop stage with generic text. The screen now prefers the stage-provided `state.instruction` and uses generic wording only as a fallback.
+- Added a UI regression to `tests/multistage-classification-engine.test.js` that loads the real activity JSON and checks each stage's title, instruction, categories, and drag/drop mode.
+- Added the multi-stage regression script to the required PR workflow so the check runs on PR updates.
+- Existing engine regression coverage remains in place for stage transitions, retry/no-retry, session restore, scoring, final result emission, and invalid category references.
+- Automated execution result: pending the PR workflow run after this commit. No PASS is claimed until the job completes successfully.
+- Manual mouse/touch interaction and back-navigation acceptance: still pending browser verification.
+- No changes to the engine architecture, Jigsaw, Production, Worker, D1, or student data.
+
+### Next task
+Run and inspect the new PR regression job. If it passes, continue browser-level acceptance of pointer interactions, retry behavior, result rendering, and return navigation before marking this activity complete.
