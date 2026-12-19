@@ -146,6 +146,10 @@ jobs:
         if: github.ref == 'refs/heads/integration/guardian-rsa-unification'
         run: node guardian-preview-connection-smoke-test.mjs
 
+      - name: Live Chromium activation against isolated License Worker
+        if: github.ref == 'refs/heads/integration/guardian-rsa-unification' && github.event.head_commit.message == 'Run live browser activation against isolated Worker'
+        run: node live-browser-license-activation-smoke-test.mjs
+
       - name: Profile-aware entitlement regression test
         run: node license-manager-mode-test.js
 
