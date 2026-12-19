@@ -35,7 +35,7 @@ function cookieHeader(value, maxAge) {
 function allowedOrigin(request, env) {
   const origin = request.headers.get("Origin");
   const url = new URL(request.url);
-  const configured = [env.ADMIN_ORIGIN, env.APP_ORIGIN, env.APP_ORIGIN_EXTRA]
+  const configured = [env.ADMIN_ORIGIN, env.APP_ORIGIN, env.APP_ORIGIN_EXTRA, env.APP_ORIGIN_EXTRA_2]
     .flatMap(value => String(value || "").split(",").map(item => item.trim()))
     .filter(Boolean);
   const legacyRecoveryOrigin =
@@ -50,6 +50,12 @@ function corsHeaders(request, env) {
   const origin = allowedOrigin(request, env);
   return origin ? { "access-control-allow-origin": origin,
     "access-control-allow-credentials": "true", "vary": "Origin" } : {};
+}
+function bearerOrCookieToken(request, name) {
+  const authorization = String(request.headers.get("Authorization") || "");
+  const match = /^Bearer ([A-Fa-f0-9]{64})$/.exec(authorization);
+  if (match) return match[1];
+  return parseCookie(request, name);
 }
 function parseCookie(request, name) {
   const raw = request.headers.get("Cookie") || "";
@@ -741,6 +747,539 @@ async function executeDeviceRevocation(request,env,headers){
   if(results.some((x,i)=>i!==2&&Number(x?.meta?.changes||0)!==1))return error("لغو دستگاه به‌صورت کامل تأیید نشد.",409,headers);
   return json({ok:true,status:"revoked",deviceType:row.target_device_type},200,headers);
 }
+
+const GUARDIAN_LINK_PROOF_TTL_MS = 5 * 60 * 1000;
+
+async function getActiveGuardianDeviceSlot(env, licenseId, deviceType, installationId, keyFingerprint) {
+  return env.DB.prepare(`
+    SELECT l.student_id AS studentId, l.license_id AS licenseId,
+      l.status AS licenseStatus, l.valid_from AS validFrom, l.valid_until AS validUntil,
+      s.status AS studentStatus, ds.device_type AS deviceType,
+      ds.installation_id AS installationId, ds.key_fingerprint AS keyFingerprint,
+      ds.public_key_pem AS publicKeyPem
+    FROM licenses l
+    JOIN student_accounts s ON s.student_id = l.student_id
+    JOIN license_device_slots ds ON ds.license_id = l.license_id
+    WHERE l.license_id = ? AND ds.device_type = ? AND ds.installation_id = ?
+      AND ds.key_fingerprint = ? AND ds.revoked_at IS NULL
+      AND ds.public_key_pem IS NOT NULL
+    LIMIT 1
+  `).bind(licenseId, deviceType, installationId, keyFingerprint).first();
+}
+
+const GUARDIAN_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const GUARDIAN_COOKIE_NAME = "tahouri_guardian_session";
+const OTP_TTL_MS = 2 * 60 * 1000;
+const OTP_IP_WINDOW_MS = 15 * 60 * 1000;
+const OTP_IP_LIMIT = 5;
+const OTP_CONTACT_LIMIT = 3;
+
+function normalizeIranianMobile(value) {
+  let digits = String(value ?? "").replace(/[\s()-]/g, "");
+  if (digits.startsWith("+98")) digits = "0" + digits.slice(3);
+  else if (digits.startsWith("0098")) digits = "0" + digits.slice(4);
+  if (!/^09\d{9}$/.test(digits)) throw Object.assign(new Error("شمارهٔ همراه معتبر نیست."), { status: 400 });
+  return { normalized: "+98" + digits.slice(1), display: digits };
+}
+async function hmacOtp(challengeId, code, env) {
+  const secret = String(env.GUARDIAN_OTP_HMAC_SECRET || "");
+  if (secret.length < 32) throw Object.assign(new Error("کلید امن OTP در تنظیمات Worker تعریف نشده است."), { status: 503 });
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret),
+    { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const signature = await crypto.subtle.sign("HMAC", key,
+    new TextEncoder().encode(challengeId + ":" + code));
+  return [...new Uint8Array(signature)].map(x => x.toString(16).padStart(2, "0")).join("");
+}
+function testOtpMode(env) {
+  return env.GUARDIAN_OTP_TEST_MODE === "true" && env.SERVICE_ENVIRONMENT !== "production";
+}
+function guardianCookie(value, maxAge) {
+  return GUARDIAN_COOKIE_NAME + "=" + value + "; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=" + maxAge;
+}
+async function sendGuardianOtp(mobile, code, env) {
+  const provider = String(env.GUARDIAN_OTP_PROVIDER || "").trim().toLowerCase();
+  if (provider !== "kavenegar") {
+    throw Object.assign(new Error("OTP provider is not configured."), { code: "provider_not_configured" });
+  }
+  const apiKey = String(env.KAVENEGAR_API_KEY || "").trim();
+  const template = String(env.KAVENEGAR_OTP_TEMPLATE || "").trim();
+  if (!apiKey || !template) {
+    throw Object.assign(new Error("OTP provider credentials are incomplete."), { code: "provider_not_configured" });
+  }
+
+  const endpoint = new URL("https://api.kavenegar.com/v1/" +
+    encodeURIComponent(apiKey) + "/verify/lookup.json");
+  const form = new URLSearchParams({
+    receptor: mobile,
+    token: code,
+    template
+  });
+
+  const response = await fetch(endpoint.toString(), {
+    method: "POST",
+    headers: {
+      "accept": "application/json",
+      "content-type": "application/x-www-form-urlencoded",
+      "cache-control": "no-store"
+    },
+    body: form.toString(),
+    signal: AbortSignal.timeout(10000)
+  });
+  if (!response.ok) {
+    throw Object.assign(new Error("OTP provider HTTP request failed."), { code: "provider_http_error" });
+  }
+  const payload = await response.json();
+  if (Number(payload?.return?.status) !== 200) {
+    throw Object.assign(new Error("OTP provider rejected the request."), { code: "provider_rejected" });
+  }
+  const entry = Array.isArray(payload.entries) ? payload.entries[0] : payload.entries;
+  if (!entry || entry.messageid == null || !Number.isInteger(Number(entry.status))) {
+    throw Object.assign(new Error("OTP provider returned an incomplete acceptance response."), { code: "provider_invalid_response" });
+  }
+  const reference = String(entry.messageid);
+  return { provider: "kavenegar", reference };
+}
+
+async function guardianOtpRequest(request, env, headers) {
+  const origin = request.headers.get("Origin");
+  if (!origin || !allowedOrigin(request, env)) return error("مبدأ درخواست مجاز نیست.", 403, headers);
+  const contentType = String(request.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
+  if (contentType !== "application/json") return error("نوع محتوای درخواست باید application/json باشد.", 415, headers);
+  const isTestDelivery = testOtpMode(env);
+  if (!isTestDelivery && (env.GUARDIAN_OTP_PRODUCTION_ENABLED !== "true" ||
+      String(env.GUARDIAN_OTP_PROVIDER || "").toLowerCase() !== "kavenegar" ||
+      !env.KAVENEGAR_API_KEY || !env.KAVENEGAR_OTP_TEMPLATE)) {
+    return json({ ok: false, code: "delivery_not_configured",
+      message: "ارسال پیامک تا تکمیل تنظیمات امن درگاه غیرفعال است." }, 503, headers);
+  }
+
+  const body = await bodyJson(request);
+  const fullName = bounded(body.fullName, 120, "fullName");
+  const mobile = normalizeIranianMobile(body.mobile);
+  const ipHash = await sha256(request.headers.get("CF-Connecting-IP") || "unknown");
+  const now = Date.now();
+  const since = new Date(now - OTP_IP_WINDOW_MS).toISOString();
+  const ipCount = await env.DB.prepare(
+    "SELECT COUNT(*) AS count FROM otp_challenges WHERE request_ip_hash = ? AND created_at >= ?"
+  ).bind(ipHash, since).first();
+  if (Number(ipCount?.count || 0) >= OTP_IP_LIMIT) {
+    return json({ ok: false, code: "otp_rate_limited", message: "درخواست کد بیش از حد مجاز است. کمی بعد دوباره تلاش کنید." }, 429, headers);
+  }
+
+  const verified = await env.DB.prepare(
+    "SELECT c.contact_id AS contactId, c.guardian_account_id AS guardianAccountId FROM guardian_contacts c JOIN guardian_accounts g ON g.guardian_account_id = c.guardian_account_id WHERE c.contact_type = 'mobile' AND c.normalized_value = ? AND c.status = 'verified' AND g.status = 'active' LIMIT 1"
+  ).bind(mobile.normalized).first();
+  let contact = verified;
+  let purpose = verified ? "sign_in" : "registration";
+
+  if (!contact) {
+    contact = await env.DB.prepare(
+      "SELECT c.contact_id AS contactId, c.guardian_account_id AS guardianAccountId FROM guardian_contacts c JOIN guardian_accounts g ON g.guardian_account_id = c.guardian_account_id WHERE c.contact_type = 'mobile' AND c.normalized_value = ? AND c.status = 'pending' AND g.status = 'active' ORDER BY c.created_at DESC LIMIT 1"
+    ).bind(mobile.normalized).first();
+  }
+  if (contact) {
+    const contactCount = await env.DB.prepare(
+      "SELECT COUNT(*) AS count FROM otp_challenges WHERE contact_id = ? AND created_at >= ?"
+    ).bind(contact.contactId, since).first();
+    if (Number(contactCount?.count || 0) >= OTP_CONTACT_LIMIT) {
+      return json({ ok: false, code: "otp_rate_limited", message: "درخواست کد بیش از حد مجاز است. کمی بعد دوباره تلاش کنید." }, 429, headers);
+    }
+  }
+
+  const challengeId = "otp_" + crypto.randomUUID();
+  const code = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1000000).padStart(6, "0");
+  const codeHash = await hmacOtp(challengeId, code, env);
+  const createdAt = new Date(now).toISOString();
+  const expiresAt = new Date(now + OTP_TTL_MS).toISOString();
+  const statements = [];
+
+  if (!contact) {
+    const guardianAccountId = "gua_" + crypto.randomUUID();
+    const contactId = "gct_" + crypto.randomUUID();
+    statements.push(env.DB.prepare(
+      "INSERT INTO guardian_accounts (guardian_account_id, full_name, status, created_at, updated_at) VALUES (?, ?, 'active', ?, ?)"
+    ).bind(guardianAccountId, fullName, createdAt, createdAt));
+    statements.push(env.DB.prepare(
+      "INSERT INTO guardian_contacts (contact_id, guardian_account_id, contact_type, normalized_value, display_value, status, created_at, updated_at) VALUES (?, ?, 'mobile', ?, ?, 'pending', ?, ?)"
+    ).bind(contactId, guardianAccountId, mobile.normalized, mobile.display, createdAt, createdAt));
+    contact = { contactId, guardianAccountId };
+  }
+  statements.push(env.DB.prepare(
+    "INSERT INTO otp_challenges (challenge_id, guardian_account_id, contact_id, purpose, code_hash, created_at, expires_at, failed_attempts, max_attempts, request_ip_hash, delivery_provider, delivery_reference) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 5, ?, ?, ?)"
+  ).bind(challengeId, contact.guardianAccountId, contact.contactId, purpose, codeHash, createdAt, expiresAt,
+      ipHash, isTestDelivery ? "test" : "pending", isTestDelivery ? "test-only" : null));
+  try {
+    await env.DB.batch(statements);
+  } catch (cause) {
+    // A concurrent first request may have inserted this pending contact after
+    // our lookup. The unique partial index rolls back this whole batch, so no
+    // orphan guardian account or OTP challenge is created.
+    const existingContact = await env.DB.prepare(
+      "SELECT contact_id FROM guardian_contacts WHERE contact_type = 'mobile' AND normalized_value = ? AND status IN ('pending','verified') LIMIT 1"
+    ).bind(mobile.normalized).first();
+    if (existingContact) {
+      return json({ ok: false, code: "guardian_contact_request_in_progress",
+        message: "برای این شماره درخواست ثبت‌نام در حال انجام است. کمی بعد دوباره تلاش کنید." }, 409, headers);
+    }
+    throw cause;
+  }
+
+  if (!isTestDelivery) {
+    try {
+      const delivery = await sendGuardianOtp(mobile.display, code, env);
+      await env.DB.prepare(
+        "UPDATE otp_challenges SET delivery_provider = ?, delivery_reference = ? WHERE challenge_id = ?"
+      ).bind(delivery.provider, delivery.reference, challengeId).run();
+    } catch {
+      const failedAt = nowIso();
+      await env.DB.prepare(
+        "UPDATE otp_challenges SET delivery_provider = 'kavenegar_failed', expires_at = ? WHERE challenge_id = ? AND consumed_at IS NULL"
+      ).bind(failedAt, challengeId).run();
+      return json({ ok: false, code: "otp_delivery_failed",
+        message: "ارسال کد انجام نشد. لطفاً کمی بعد دوباره تلاش کنید." }, 503, headers);
+    }
+  }
+
+  const response = { ok: true, challengeId, expiresInSeconds: 120 };
+  if (isTestDelivery) response.testCode = code;
+  return json(response, 202, headers);
+}
+async function guardianOtpVerify(request, env, headers) {
+  const origin = request.headers.get("Origin");
+  if (!origin || !allowedOrigin(request, env)) return error("مبدأ درخواست مجاز نیست.", 403, headers);
+  const contentType = String(request.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
+  if (contentType !== "application/json") return error("نوع محتوای درخواست باید application/json باشد.", 415, headers);
+  const body = await bodyJson(request);
+  const challengeId = bounded(body.challengeId, 100, "challengeId");
+  const code = String(body.code ?? "").trim();
+  if (!/^\d{6}$/.test(code)) return error("کد تأیید معتبر نیست یا منقضی شده است.", 400, headers);
+  const codeHash = await hmacOtp(challengeId, code, env);
+  const sessionToken = randomHex(32);
+  const sessionHash = await sha256(sessionToken);
+  const now = Date.now();
+  const nowText = new Date(now).toISOString();
+  const sessionExpires = new Date(now + GUARDIAN_SESSION_TTL_MS).toISOString();
+
+  const consumed = await env.DB.batch([
+    env.DB.prepare("UPDATE otp_challenges SET consumed_at = ? WHERE challenge_id = ? AND code_hash = ? AND consumed_at IS NULL AND expires_at > ? AND failed_attempts < max_attempts")
+      .bind(nowText, challengeId, codeHash, nowText),
+    env.DB.prepare("UPDATE guardian_contacts SET status = 'verified', verified_at = COALESCE(verified_at, ?), updated_at = ? WHERE contact_id = (SELECT contact_id FROM otp_challenges WHERE challenge_id = ? AND consumed_at = ?) AND status IN ('pending','verified')")
+      .bind(nowText, nowText, challengeId, nowText),
+    env.DB.prepare("INSERT INTO guardian_sessions (session_hash, guardian_account_id, contact_id, created_at, expires_at) SELECT ?, guardian_account_id, contact_id, ?, ? FROM otp_challenges WHERE challenge_id = ? AND consumed_at = ?")
+      .bind(sessionHash, nowText, sessionExpires, challengeId, nowText)
+  ]);
+  if (Number(consumed?.[0]?.meta?.changes || 0) !== 1 ||
+      Number(consumed?.[1]?.meta?.changes || 0) !== 1 ||
+      Number(consumed?.[2]?.meta?.changes || 0) !== 1) {
+    await env.DB.prepare("UPDATE otp_challenges SET failed_attempts = failed_attempts + 1 WHERE challenge_id = ? AND code_hash <> ? AND consumed_at IS NULL AND expires_at > ? AND failed_attempts < max_attempts")
+      .bind(challengeId, codeHash, nowText).run();
+    return error("کد تأیید معتبر نیست یا منقضی شده است.", 400, headers);
+  }
+  return json({ ok: true, authenticated: true, sessionToken }, 200,
+    { ...headers, "set-cookie": guardianCookie(sessionToken, GUARDIAN_SESSION_TTL_MS / 1000) });
+}
+
+async function guardianIdentity(request, env) {
+  const token = bearerOrCookieToken(request, GUARDIAN_COOKIE_NAME);
+  if (!token) return null;
+  const sessionHash = await sha256(token);
+  const now = nowIso();
+  const row = await env.DB.prepare(
+    "SELECT s.guardian_account_id AS guardianAccountId, s.contact_id AS contactId, g.full_name AS fullName FROM guardian_sessions s JOIN guardian_accounts g ON g.guardian_account_id = s.guardian_account_id JOIN guardian_contacts c ON c.contact_id = s.contact_id WHERE s.session_hash = ? AND s.expires_at > ? AND s.revoked_at IS NULL AND g.status = 'active' AND c.status = 'verified' AND c.contact_type = 'mobile'"
+  ).bind(sessionHash, now).first();
+  if (!row) return null;
+  await env.DB.prepare("UPDATE guardian_sessions SET last_seen_at = ? WHERE session_hash = ?").bind(now, sessionHash).run();
+  return row;
+}
+
+
+async function guardianStudentLinks(request, env, headers) {
+  const guardian = await guardianIdentity(request, env);
+  if (!guardian) return json({ ok: false, authenticated: false }, 401, headers);
+  const links = await env.DB.prepare(
+    "SELECT s.student_id AS studentId, s.full_name AS fullName, s.grade_id AS gradeId, l.relationship AS relationship, l.created_at AS linkedAt FROM guardian_student_links l JOIN student_accounts s ON s.student_id = l.student_id WHERE l.guardian_account_id = ? AND l.status = 'active' AND s.status = 'active' ORDER BY l.created_at"
+  ).bind(guardian.guardianAccountId).all();
+  return json({ ok: true, students: links.results || [] }, 200, headers);
+}
+
+async function guardianStudentReport(request, env, studentId, headers) {
+  const guardian = await guardianIdentity(request, env);
+  if (!guardian) return json({ ok: false, authenticated: false }, 401, headers);
+  const link = await env.DB.prepare(
+    "SELECT 1 AS allowed FROM guardian_student_links l JOIN student_accounts s ON s.student_id = l.student_id WHERE l.guardian_account_id = ? AND l.student_id = ? AND l.status = 'active' AND s.status = 'active' LIMIT 1"
+  ).bind(guardian.guardianAccountId, studentId).first();
+  if (!link) return error("گزارش این دانش‌آموز در دسترس نیست.", 404, headers);
+  const rows = await env.DB.prepare(
+    "SELECT snapshot_id AS snapshotId, schema_version AS schemaVersion, snapshot_date AS snapshotDate, payload_json AS payloadJson, created_at AS createdAt FROM student_progress_snapshots WHERE student_id = ? ORDER BY created_at DESC LIMIT 30"
+  ).bind(studentId).all();
+  const reports = (rows.results || []).map(row => {
+    let payload = null;
+    try { payload = JSON.parse(row.payloadJson); } catch { /* malformed legacy snapshot remains unavailable */ }
+    return { snapshotId: row.snapshotId, schemaVersion: row.schemaVersion,
+      snapshotDate: row.snapshotDate, createdAt: row.createdAt, report: payload };
+  });
+  return json({ ok: true, available: reports.length > 0, studentId, reports }, 200, headers);
+}
+
+const GUARDIAN_LINK_REQUEST_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+async function createGuardianLinkRequest(request, env, headers) {
+  const origin = request.headers.get("Origin");
+  if (!origin || !allowedOrigin(request, env)) return error("مبدأ درخواست مجاز نیست.", 403, headers);
+  if (String(request.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase() !== "application/json")
+    return error("نوع محتوای درخواست باید application/json باشد.", 415, headers);
+  const guardian = await guardianIdentity(request, env);
+  if (!guardian) return json({ ok: false, authenticated: false }, 401, headers);
+  const body = await bodyJson(request);
+  const studentId = validIdentifier(body.studentId, "studentId");
+  const now = nowIso();
+  const since = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+  const rate = await env.DB.prepare("SELECT COUNT(*) AS count FROM guardian_link_requests WHERE guardian_account_id = ? AND created_at >= ?")
+    .bind(guardian.guardianAccountId, since).first();
+  if (Number(rate?.count || 0) >= 10)
+    return error("تعداد درخواست‌های اتصال بیش از حد مجاز است. کمی بعد دوباره تلاش کنید.", 429, headers);
+
+  // Deliberately return the same response for unknown, inactive, already-linked,
+  // and accepted requests so this endpoint cannot be used to enumerate students.
+  const student = await env.DB.prepare("SELECT student_id AS studentId FROM student_accounts WHERE student_id = ? AND status = 'active'")
+    .bind(studentId).first();
+  if (student) {
+    await env.DB.prepare("UPDATE guardian_link_requests SET status='expired', resolved_at=? WHERE guardian_account_id=? AND student_id=? AND status='pending' AND expires_at<=?")
+      .bind(now, guardian.guardianAccountId, studentId, now).run();
+    const existingLink = await env.DB.prepare("SELECT 1 AS linked FROM guardian_student_links WHERE guardian_account_id=? AND student_id=? AND status='active'")
+      .bind(guardian.guardianAccountId, studentId).first();
+    if (!existingLink) {
+      const prior = await env.DB.prepare("SELECT request_id AS requestId FROM guardian_link_requests WHERE guardian_account_id=? AND student_id=? AND status='pending' AND expires_at>?")
+        .bind(guardian.guardianAccountId, studentId, now).first();
+      if (!prior) {
+        const requestId = "glr-" + crypto.randomUUID();
+        const expiresAt = new Date(Date.now() + GUARDIAN_LINK_REQUEST_TTL_MS).toISOString();
+        try {
+          await env.DB.batch([
+            env.DB.prepare("INSERT INTO guardian_link_requests(request_id,guardian_account_id,student_id,status,created_at,expires_at) VALUES(?,?,?,'pending',?,?)")
+              .bind(requestId, guardian.guardianAccountId, studentId, now, expiresAt),
+            env.DB.prepare("INSERT INTO audit_log(event_type,actor,created_at,metadata_json) VALUES('guardian.link_request.created','guardian',?,?)")
+              .bind(now, JSON.stringify({ requestId, studentId }))
+          ]);
+        } catch (cause) {
+          const concurrent = await env.DB.prepare("SELECT 1 AS pending FROM guardian_link_requests WHERE guardian_account_id=? AND student_id=? AND status='pending' AND expires_at>?")
+            .bind(guardian.guardianAccountId, studentId, now).first();
+          if (!concurrent) throw cause;
+        }
+      }
+    }
+  }
+  return json({ ok: true, requestReceived: true,
+    message: "اگر شناسه متعلق به یک پروفایل فعال باشد، درخواست برای تأیید در همان برنامه دانش‌آموز ثبت می‌شود." }, 202, headers);
+}
+
+async function guardianSession(request, env, headers) {
+  const token = bearerOrCookieToken(request, GUARDIAN_COOKIE_NAME);
+  if (!token) return json({ ok: false, authenticated: false }, 401, headers);
+  const sessionHash = await sha256(token);
+  const now = nowIso();
+  const row = await env.DB.prepare(
+    "SELECT s.guardian_account_id AS guardianAccountId, g.full_name AS fullName FROM guardian_sessions s JOIN guardian_accounts g ON g.guardian_account_id = s.guardian_account_id JOIN guardian_contacts c ON c.contact_id = s.contact_id WHERE s.session_hash = ? AND s.expires_at > ? AND s.revoked_at IS NULL AND g.status = 'active' AND c.status = 'verified' AND c.contact_type = 'mobile'"
+  ).bind(sessionHash, now).first();
+  if (!row) return json({ ok: false, authenticated: false }, 401, headers);
+  await env.DB.prepare("UPDATE guardian_sessions SET last_seen_at = ? WHERE session_hash = ?").bind(now, sessionHash).run();
+  return json({ ok: true, authenticated: true, guardian: { fullName: row.fullName } }, 200, headers);
+}
+async function guardianLogout(request, env, headers) {
+  const origin = request.headers.get("Origin");
+  if (!origin || !allowedOrigin(request, env)) return error("مبدأ درخواست مجاز نیست.", 403, headers);
+  const contentType = String(request.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
+  if (contentType !== "application/json") return error("نوع محتوای درخواست باید application/json باشد.", 415, headers);
+  const token = bearerOrCookieToken(request, GUARDIAN_COOKIE_NAME);
+  if (token) await env.DB.prepare("UPDATE guardian_sessions SET revoked_at = ? WHERE session_hash = ? AND revoked_at IS NULL")
+    .bind(nowIso(), await sha256(token)).run();
+  return json({ ok: true }, 200, { ...headers, "set-cookie": guardianCookie("", 0) });
+}
+
+async function createGuardianLinkProofChallenge(request, env, headers) {
+  if (!request.headers.get("Origin") || !allowedOrigin(request, env))
+    return error("مبدأ درخواست مجاز نیست.", 403, headers);
+  if (String(request.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase() !== "application/json")
+    return error("نوع محتوای درخواست باید application/json باشد.", 415, headers);
+  const body = await bodyJson(request);
+  const licenseId = validIdentifier(body.licenseId, "licenseId");
+  const deviceType = String(body.deviceType || "").trim().toLowerCase();
+  if (!["phone", "computer"].includes(deviceType))
+    return error("نوع دستگاه معتبر نیست.", 400, headers);
+  const installationId = validIdentifier(body.installationId, "installationId");
+  const keyFingerprint = bounded(body.keyFingerprint, 64, "keyFingerprint").toLowerCase();
+  if (!/^[a-f0-9]{64}$/.test(keyFingerprint))
+    return error("اثر انگشت کلید دستگاه معتبر نیست.", 400, headers);
+
+  const slot = await getActiveGuardianDeviceSlot(env, licenseId, deviceType, installationId, keyFingerprint);
+  const nowMs = Date.now();
+  if (!slot || slot.licenseStatus !== "active" || slot.studentStatus !== "active" ||
+      !Number.isFinite(Date.parse(slot.validFrom)) || !Number.isFinite(Date.parse(slot.validUntil)) ||
+      Date.parse(slot.validFrom) > nowMs || Date.parse(slot.validUntil) <= nowMs) {
+    return error("مجوز یا جایگاه فعال دستگاه دانش‌آموز معتبر نیست.", 403, headers);
+  }
+
+  const challengeId = "gpc-" + crypto.randomUUID();
+  const nonce = randomHex(32);
+  const issuedAt = new Date(nowMs).toISOString();
+  const expiresAt = new Date(nowMs + GUARDIAN_LINK_PROOF_TTL_MS).toISOString();
+  await env.DB.prepare(`
+    INSERT INTO guardian_link_proof_challenges
+      (challenge_id, nonce_hash, license_id, student_id, device_type,
+       installation_id, key_fingerprint, expires_at, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).bind(challengeId, await sha256(nonce), licenseId, slot.studentId, deviceType,
+      installationId, keyFingerprint, expiresAt, issuedAt).run();
+
+  return json({ ok: true, challengeId, nonce, licenseId, studentId: slot.studentId,
+    deviceType, installationId, keyFingerprint, issuedAt, expiresAt }, 200, headers);
+}
+
+async function verifyGuardianLinkDeviceProof(request, env, body, purpose, requestId = "", decision = "") {
+  const challengeId = validIdentifier(body.challengeId, "challengeId");
+  const licenseId = validIdentifier(body.licenseId, "licenseId");
+  const deviceType = String(body.deviceType || "").trim().toLowerCase();
+  if (!["phone", "computer"].includes(deviceType))
+    throw Object.assign(new Error("نوع دستگاه معتبر نیست."), { status: 400 });
+  const installationId = validIdentifier(body.installationId, "installationId");
+  const keyFingerprint = bounded(body.keyFingerprint, 64, "keyFingerprint").toLowerCase();
+  const nonce = bounded(body.nonce, 128, "nonce");
+  const issuedAt = bounded(body.issuedAt, 40, "issuedAt");
+  if (!/^[a-f0-9]{64}$/.test(keyFingerprint) || !/^[a-f0-9]{64}$/.test(nonce) ||
+      !Number.isFinite(Date.parse(issuedAt)) || Math.abs(Date.now() - Date.parse(issuedAt)) > GUARDIAN_LINK_PROOF_TTL_MS) {
+    throw Object.assign(new Error("چالش تأیید منقضی یا نامعتبر است."), { status: 400 });
+  }
+
+  const nonceHash = await sha256(nonce);
+  const now = nowIso();
+  const challenge = await env.DB.prepare(`
+    SELECT challenge_id AS challengeId, student_id AS studentId, created_at AS issuedAt
+    FROM guardian_link_proof_challenges
+    WHERE challenge_id = ? AND nonce_hash = ? AND license_id = ?
+      AND device_type = ? AND installation_id = ? AND key_fingerprint = ?
+      AND used_at IS NULL AND expires_at > ?
+  `).bind(challengeId, nonceHash, licenseId, deviceType, installationId, keyFingerprint, now).first();
+  if (!challenge || challenge.issuedAt !== issuedAt)
+    throw Object.assign(new Error("چالش امنیتی استفاده‌شده یا منقضی است."), { status: 409 });
+
+  const slot = await getActiveGuardianDeviceSlot(env, licenseId, deviceType, installationId, keyFingerprint);
+  if (!slot || slot.studentId !== challenge.studentId || slot.licenseStatus !== "active" ||
+      slot.studentStatus !== "active" || Date.parse(slot.validFrom) > Date.now() ||
+      Date.parse(slot.validUntil) <= Date.now()) {
+    throw Object.assign(new Error("مجوز یا جایگاه فعال دستگاه دانش‌آموز معتبر نیست."), { status: 403 });
+  }
+
+  const payload = {
+    purpose: String(purpose),
+    requestId: String(requestId || ""),
+    decision: String(decision || ""),
+    challengeId,
+    nonce,
+    licenseId,
+    studentId: slot.studentId,
+    deviceType,
+    installationId,
+    keyFingerprint,
+    issuedAt
+  };
+  await verifyStoredDeviceSignature(slot.publicKeyPem, body.signature, payload);
+
+  const consumed = await env.DB.prepare(`
+    UPDATE guardian_link_proof_challenges SET used_at = ?
+    WHERE challenge_id = ? AND nonce_hash = ? AND license_id = ? AND student_id = ?
+      AND device_type = ? AND installation_id = ? AND key_fingerprint = ?
+      AND used_at IS NULL AND expires_at > ?
+    RETURNING challenge_id
+  `).bind(now, challengeId, nonceHash, licenseId, slot.studentId, deviceType,
+      installationId, keyFingerprint, now).first();
+  if (!consumed)
+    throw Object.assign(new Error("چالش امنیتی قبلاً استفاده شده یا منقضی است."), { status: 409 });
+
+  return { studentId: slot.studentId, licenseId, deviceType, installationId,
+    keyFingerprint, now };
+}
+
+async function listStudentGuardianLinkRequests(request, env, headers) {
+  if (!request.headers.get("Origin") || !allowedOrigin(request, env))
+    return error("مبدأ درخواست مجاز نیست.", 403, headers);
+  if (String(request.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase() !== "application/json")
+    return error("نوع محتوای درخواست باید application/json باشد.", 415, headers);
+  const body = await bodyJson(request);
+  let identity;
+  try { identity = await verifyGuardianLinkDeviceProof(request, env, body, "pending"); }
+  catch (e) { return error(e.message, e.status || 401, headers); }
+
+  const rows = await env.DB.prepare(`
+    SELECT r.request_id AS requestId, g.full_name AS guardianName,
+      r.created_at AS createdAt, r.expires_at AS expiresAt
+    FROM guardian_link_requests r
+    JOIN guardian_accounts g ON g.guardian_account_id = r.guardian_account_id
+    WHERE r.student_id = ? AND r.status = 'pending'
+      AND r.expires_at > ? AND g.status = 'active'
+    ORDER BY r.created_at LIMIT 30
+  `).bind(identity.studentId, identity.now).all();
+  return json({ ok: true, requests: rows.results || [] }, 200, headers);
+}
+
+async function resolveStudentGuardianLinkRequest(request, env, headers) {
+  if (!request.headers.get("Origin") || !allowedOrigin(request, env))
+    return error("مبدأ درخواست مجاز نیست.", 403, headers);
+  if (String(request.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase() !== "application/json")
+    return error("نوع محتوای درخواست باید application/json باشد.", 415, headers);
+  const body = await bodyJson(request);
+  const requestId = validIdentifier(body.requestId, "requestId");
+  const decision = String(body.decision || "");
+  if (!["approve", "reject"].includes(decision))
+    return error("تصمیم دانش‌آموز معتبر نیست.", 400, headers);
+
+  let identity;
+  try { identity = await verifyGuardianLinkDeviceProof(request, env, body, "resolve", requestId, decision); }
+  catch (e) { return error(e.message, e.status || 401, headers); }
+
+  const pending = await env.DB.prepare(`
+    SELECT guardian_account_id AS guardianAccountId
+    FROM guardian_link_requests
+    WHERE request_id = ? AND student_id = ? AND status = 'pending' AND expires_at > ?
+  `).bind(requestId, identity.studentId, identity.now).first();
+  if (!pending) return error("درخواست پیدا نشد، منقضی شده یا قبلاً تعیین تکلیف شده است.", 409, headers);
+
+  const newStatus = decision === "approve" ? "approved" : "rejected";
+  const statements = [
+    env.DB.prepare(`
+      UPDATE guardian_link_requests SET status = ?, resolved_at = ?, resolved_key_fingerprint = ?
+      WHERE request_id = ? AND student_id = ? AND status = 'pending' AND expires_at > ?
+    `).bind(newStatus, identity.now, identity.keyFingerprint, requestId, identity.studentId, identity.now)
+  ];
+  if (decision === "approve") {
+    statements.push(env.DB.prepare(`
+      INSERT INTO guardian_student_links
+        (guardian_account_id, student_id, relationship, status, created_at, updated_at)
+      VALUES (?, ?, 'guardian', 'active', ?, ?)
+      ON CONFLICT(guardian_account_id, student_id)
+      DO UPDATE SET status = 'active', updated_at = excluded.updated_at
+    `).bind(pending.guardianAccountId, identity.studentId, identity.now, identity.now));
+  }
+  statements.push(env.DB.prepare(`
+    INSERT INTO audit_log(event_type, actor, created_at, metadata_json)
+    SELECT ?, ?, ?, ?
+    WHERE EXISTS (SELECT 1 FROM guardian_link_requests
+      WHERE request_id = ? AND student_id = ? AND status = ? AND resolved_at = ?)
+  `).bind(decision === "approve" ? "guardian.student.linked" : "guardian.link_request.rejected",
+      "student-device:" + identity.keyFingerprint, identity.now,
+      JSON.stringify({ requestId, studentId: identity.studentId, deviceType: identity.deviceType,
+        installationId: identity.installationId, keyFingerprint: identity.keyFingerprint }),
+      requestId, identity.studentId, newStatus, identity.now));
+
+  const results = await env.DB.batch(statements);
+  if (Number(results?.[0]?.meta?.changes || 0) !== 1)
+    return error("درخواست هم‌زمان تغییر کرده یا قبلاً تعیین تکلیف شده است.", 409, headers);
+  if (decision === "approve" && Number(results?.[1]?.meta?.changes || 0) !== 1)
+    return error("ثبت اتصال والد کامل نشد.", 500, headers);
+  if (Number(results[results.length - 1]?.meta?.changes || 0) !== 1)
+    return error("ثبت گزارش امنیتی درخواست کامل نشد.", 500, headers);
+  return json({ ok: true, requestId, decision, linked: decision === "approve" }, 200, headers);
+}
+
 
 async function verifyStoredDeviceSignature(publicKeyPem, signatureText, payload) {
   const pem = bounded(publicKeyPem, 4096, "device public key");
@@ -2176,6 +2715,20 @@ export default {
       }
       if (url.pathname === "/api/health" && request.method === "GET")
         return await health(env, headers, requestId);
+      if (url.pathname === "/api/students/guardian-link-requests/challenge" && request.method === "POST") return await createGuardianLinkProofChallenge(request, env, headers);
+      if (url.pathname === "/api/students/guardian-link-requests/pending" && request.method === "POST") return await listStudentGuardianLinkRequests(request, env, headers);
+      if (url.pathname === "/api/students/guardian-link-requests/resolve" && request.method === "POST") return await resolveStudentGuardianLinkRequest(request, env, headers);
+      if (url.pathname === "/api/guardians/students" && request.method === "GET") return await guardianStudentLinks(request, env, headers);
+      if (url.pathname.startsWith("/api/guardians/students/") && url.pathname.endsWith("/report") && request.method === "GET") {
+        const studentId = decodeURIComponent(url.pathname.slice("/api/guardians/students/".length, -"/report".length));
+        if (!/^[A-Za-z0-9._:-]{1,128}$/.test(studentId)) return error("شناسه دانش‌آموز معتبر نیست.", 400, headers);
+        return await guardianStudentReport(request, env, studentId, headers);
+      }
+      if (url.pathname === "/api/guardians/otp/request" && request.method === "POST") return await guardianOtpRequest(request, env, headers);
+      if (url.pathname === "/api/guardians/otp/verify" && request.method === "POST") return await guardianOtpVerify(request, env, headers);
+      if (url.pathname === "/api/guardians/session" && request.method === "GET") return await guardianSession(request, env, headers);
+      if (url.pathname === "/api/guardians/logout" && request.method === "POST") return await guardianLogout(request, env, headers);
+      if (url.pathname === "/api/guardians/link-requests" && request.method === "POST") return await createGuardianLinkRequest(request, env, headers);
       if (url.pathname === "/api/identity/config" && request.method === "GET")
         return json({ ok:true, googleClientId:String(env.GOOGLE_CLIENT_ID || "") }, 200, headers);
       if (url.pathname === "/api/identity/google" && request.method === "POST")
@@ -2225,6 +2778,10 @@ export default {
         return await recoverIdentityBoundDeviceEntitlement(request, env, headers);
       if (url.pathname === "/api/learning-data/sync" && request.method === "POST")
         return await syncStudentLearningData(request, env, headers);
+      if (url.pathname === "/api/students/sync/challenge" && request.method === "POST")
+        return await studentProgressSyncChallenge(request, env, headers);
+      if (url.pathname === "/api/students/progress/sync" && request.method === "POST")
+        return await studentProgressSync(request, env, headers);
       if (url.pathname === "/api/licenses/status" && request.method === "GET")
         return await licenseStatus(request, env, url, headers);
       if (url.pathname.startsWith("/api/admin/") || url.pathname === "/api/metrics" || url.pathname === "/api/metrics/alerts")

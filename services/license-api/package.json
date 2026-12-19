@@ -28,6 +28,7 @@
     "production-public-key-pin-test": "node production-public-key-pin-test.mjs",
     "client-worker-migration-e2e-test": "node client-worker-legacy-migration-e2e-test.js",
     "student-learning-sync-diagnostics-test": "node student-learning-sync-diagnostics-test.js",
-    "schema-migration-chain-test": "node schema-migration-chain-test.js"
+    "schema-migration-chain-test": "node schema-migration-chain-test.js",
+    "guardian-rsa-unification-e2e-test": "node guardian-rsa-unification-e2e-test.mjs"
   }
 }
