@@ -82,6 +82,9 @@ jobs:
       - name: Guardian RSA client and UI contract regression
         run: npm run guardian-rsa-client-contract-test
 
+      - name: Live isolated Guardian preview connection smoke test
+        run: npm run guardian-preview-connection-smoke-test
+
       - name: Install isolated browser test runner
         run: |
           npm install --no-save --package-lock=false --ignore-scripts playwright@1.65.1
