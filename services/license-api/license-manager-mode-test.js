@@ -80,6 +80,8 @@ async function main() {
     window.TahouriServiceConfig.mode = "production";
     assert.equal(manager.isGradeActivated("grade6", profile.studentId), false,
         "Unsigned LocalStorage licenses must not authorize a production profile.");
+    assert.equal(manager.getProfileLicenses(profile.studentId).length, 0,
+        "Unsigned legacy LocalStorage licenses must not appear in the production profile's active-license count.");
     assert.equal(manager.isActivated(profile.studentId), false,
         "Generic production activation status must not trust unsigned LocalStorage licenses.");
 
@@ -123,6 +125,11 @@ async function main() {
 
     assert.equal(await manager.initializeRemoteEntitlement(), true,
         "A verifier-approved entitlement matching the active profile and local device key must initialize.");
+    const verifiedProfileLicenses = manager.getProfileLicenses(profile.studentId);
+    assert.equal(verifiedProfileLicenses.length, 1,
+        "A verified signed entitlement must appear in the active profile's license count.");
+    assert.equal(verifiedProfileLicenses[0].licenseId, claims.licenseId);
+    assert.equal(verifiedProfileLicenses[0].source, "signed-entitlement");
     assert.equal(manager.isGradeActivated("grade6", profile.studentId), true,
         "A verified remote entitlement must authorize its bound grade.");
     assert.equal(manager.isGradeActivated("grade5", profile.studentId), false,
@@ -224,6 +231,12 @@ async function main() {
         "A delayed status response for a previous profile must be ignored.");
     assert.equal(manager.isGradeActivated("grade6", studentB.studentId), true,
         "A stale invalid status response must not clear the newly selected profile entitlement.");
+    const switchedProfileLicenses = manager.getProfileLicenses(studentB.studentId);
+    assert.equal(switchedProfileLicenses.length, 1,
+        "The active profile's verified entitlement must be reflected after a profile switch.");
+    assert.equal(switchedProfileLicenses[0].licenseId, claimsB.licenseId);
+    assert.equal(manager.getProfileLicenses(studentA.studentId).length, 0,
+        "A previous profile's entitlement must not be counted for the newly selected profile.");
     window.TahouriLicenseClient.status = async licenseId => makeDeviceLeaseStatus(licenseId);
 
     profile.studentId = studentB.studentId;
