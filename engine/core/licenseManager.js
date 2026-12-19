@@ -981,6 +981,31 @@
 
         }
 
+        // Production and isolated remote mode must never count unsigned
+        // legacy LocalStorage records as active licenses. The selected
+        // entitlement is exposed only after signature, profile, device,
+        // validity-window, and offline-lease checks have succeeded.
+        if (isRemoteProductionMode()) {
+            const claims = verifiedRemoteEntitlement;
+            if (!claims ||
+                normalizeStudentId(claims.studentId) !== normalizedStudentId ||
+                !hasValidRemoteEntitlement(claims.gradeScope)) {
+                return [];
+            }
+
+            return [{
+                id: claims.licenseId,
+                licenseId: claims.licenseId,
+                studentId: claims.studentId,
+                gradeId: claims.gradeScope,
+                academicYear: claims.academicYear,
+                validFrom: claims.validFrom,
+                validUntil: claims.validUntil,
+                status: "active",
+                source: "signed-entitlement"
+            }];
+        }
+
         return getActiveLicenses()
             .filter(
                 function (license) {
