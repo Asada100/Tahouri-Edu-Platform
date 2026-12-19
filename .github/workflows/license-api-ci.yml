@@ -142,6 +142,10 @@ jobs:
       - name: Production Worker health and D1 readiness smoke test
         run: npm run production-readiness-smoke
 
+      - name: Isolated Guardian and License preview connection smoke test
+        if: github.ref == 'refs/heads/integration/guardian-rsa-unification'
+        run: node guardian-preview-connection-smoke-test.mjs
+
       - name: Profile-aware entitlement regression test
         run: node license-manager-mode-test.js
 
