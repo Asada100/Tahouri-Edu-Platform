@@ -51,6 +51,12 @@ function corsHeaders(request, env) {
   return origin ? { "access-control-allow-origin": origin,
     "access-control-allow-credentials": "true", "vary": "Origin" } : {};
 }
+function bearerOrCookieToken(request, name) {
+  const authorization = String(request.headers.get("Authorization") || "");
+  const match = /^Bearer ([A-Fa-f0-9]{64})$/.exec(authorization);
+  if (match) return match[1];
+  return parseCookie(request, name);
+}
 function parseCookie(request, name) {
   const raw = request.headers.get("Cookie") || "";
   for (const part of raw.split(";")) {
