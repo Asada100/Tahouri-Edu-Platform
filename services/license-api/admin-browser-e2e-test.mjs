@@ -127,9 +127,9 @@ try {
 
   // Exercise the real LicenseClient with browser WebCrypto + IndexedDB against the in-memory Worker.
   // This is intentionally separate from the direct-fetch RSA harness below.
-  await page.addScriptTag({ path: "../../engine/core/tahouriDeviceIdentity.js" });
-  await page.addScriptTag({ path: "../../engine/core/tahouriLicenseClient.js" });
-  await page.addScriptTag({ path: "../../engine/core/tahouriEntitlementVerifier.js" });
+  await page.addScriptTag({ url: baseUrl + "/__test/assets/tahouriDeviceIdentity.js" });
+  await page.addScriptTag({ url: baseUrl + "/__test/assets/tahouriLicenseClient.js" });
+  await page.addScriptTag({ url: baseUrl + "/__test/assets/tahouriEntitlementVerifier.js" });
   await page.evaluate(baseUrl => {
     window.TahouriServiceConfig = {
       enabled: true,
