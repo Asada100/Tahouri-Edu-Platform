@@ -11,12 +11,12 @@ const GOOGLE_CLIENT_ID = "93300166740-m19a3gvbbk3g30ersbj4polq9mlq6fi5.apps.goog
 const FIXTURE = {
   // Dedicated unused legacy-keyless phone slot in the isolated PR141 D1.
   // The complementary computer slot is already key-bound and must remain unchanged.
-  licenseId: "synthetic-live-migration-license-20261219-01",
-  studentId: "synthetic-live-migration-student-20261219-01",
+  licenseId: "synthetic-live-migration-license-20261219-02",
+  studentId: "synthetic-live-migration-student-20261219-02",
   gradeId: "grade6",
   academicYear: "1405",
   deviceType: "phone",
-  installationId: "synthetic-live-migration-phone-20261219-01"
+  installationId: "synthetic-live-migration-phone-20261219-02"
 };
 
 const password = process.env.TAHOURI_TEST_ADMIN_PASSWORD;
@@ -156,6 +156,7 @@ async function main() {
   );
   assert.equal(signatureValid, true,
     "Worker entitlement signature must verify against the public key fetched from the same deployed Worker.");
+  console.log("PASS: RSA-SHA256 entitlement signature verified against the deployed Worker public key.");
 
   const replay = await request("/api/licenses/legacy-migration/claim", {
     method: "POST", body: claimBody

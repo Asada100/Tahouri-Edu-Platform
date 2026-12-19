@@ -120,6 +120,7 @@ jobs:
         run: npm run client-worker-migration-e2e-test
 
       - name: Isolated Cloudflare Worker legacy migration HTTP acceptance
+        if: github.event_name == 'push'
         env:
           TAHOURI_TEST_ADMIN_PASSWORD: ${{ secrets.TAHOURI_TEST_ADMIN_PASSWORD }}
         run: node worker-live-legacy-migration-e2e.mjs
