@@ -77,7 +77,7 @@ assert.equal(guardianUnauthenticated.headers.get("access-control-allow-origin"),
 
 // Exercise the deployed Guardian API and its isolated D1 database end-to-end.
 // The runner creates synthetic records only and removes them in its finally block.
-const guardianE2EUrl = guardianApi.replace(/\\/api$/, "") +
+const guardianE2EUrl = guardianApi.slice(0, -4) +
   "/__e2e/guardian-rsa-20261216-7f6d8b2e4a1c9f03";
 const guardianE2EResponse = await fetchWithRetry(guardianE2EUrl);
 assert.equal(guardianE2EResponse.status, 200, "deployed Guardian RSA E2E runner must complete");
