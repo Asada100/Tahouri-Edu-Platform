@@ -29,6 +29,8 @@
     "client-worker-migration-e2e-test": "node client-worker-legacy-migration-e2e-test.js",
     "student-learning-sync-diagnostics-test": "node student-learning-sync-diagnostics-test.js",
     "schema-migration-chain-test": "node schema-migration-chain-test.js",
-    "guardian-rsa-unification-e2e-test": "node guardian-rsa-unification-e2e-test.mjs"
+    "guardian-rsa-unification-e2e-test": "node guardian-rsa-unification-e2e-test.mjs",
+    "guardian-rsa-client-contract-test": "node guardian-rsa-client-contract-test.mjs",
+    "guardian-preview-connection-smoke-test": "node guardian-preview-connection-smoke-test.mjs"
   }
 }

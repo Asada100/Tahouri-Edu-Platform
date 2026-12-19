@@ -23,6 +23,7 @@ const ActivityLifecycle = {
 
    if(typeof DailyLearningStreak!=="undefined"&&typeof DailyLearningStreak.recordActivity==="function"){DailyLearningStreak.recordActivity(activity,result);console.log("Daily Learning Streak Updated:",DailyLearningStreak.getDisplayData());}
    ProgressTracker.update(activity.id,result);
+   if(window.TahouriStudentProgressSync&&typeof window.TahouriStudentProgressSync.schedule==="function") window.TahouriStudentProgressSync.schedule();
    const successful=result.percentage>=80;console.log("Activity Success:",successful,activity.id,result.percentage);
    if(successful){
     const unlocks={evenOdd:"divisibleBy2",divisibleBy2:"divisibleBy3",divisibleBy3:"divisibleBy5",divisibleBy5:"divisibleBy6",divisibleBy6:"divisibleBy9",divisibleBy9:"divisibleBy10",divisibleBy10:"divisibleBy100",divisibleBy100:"memoryDemo"};
