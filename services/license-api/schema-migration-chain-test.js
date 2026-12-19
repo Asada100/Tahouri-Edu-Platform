@@ -20,7 +20,7 @@ function indexNames() {
 
 try {
   const files = fs.readdirSync(migrationDir)
-    .filter(name => /^\\d{4}_[a-z0-9_]+\\.sql$/i.test(name))
+    .filter(name => /^\d{4}_[a-z0-9_]+\.sql$/i.test(name))
     .sort();
 
   const versions = files.map(name => Number(name.slice(0, 4)));
