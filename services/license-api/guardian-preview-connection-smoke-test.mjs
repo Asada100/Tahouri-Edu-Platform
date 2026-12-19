@@ -1,3 +1,4 @@
+// Live, read-only smoke test for the dedicated Guardian/License preview.
 import assert from "node:assert/strict";
 
 const previewOrigin = "https://integration-guardian-rsa-uni.tahouri-pr141-isolated-preview.pages.dev";
