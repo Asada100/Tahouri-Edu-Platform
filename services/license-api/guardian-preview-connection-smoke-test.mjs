@@ -1,7 +1,7 @@
 // Live smoke test for the dedicated Guardian/License preview and isolated Guardian D1 lifecycle.
 import assert from "node:assert/strict";
 
-const previewOrigin = "https://ecd48fbd.tahouri-pr141-isolated-preview.pages.dev";
+const previewOrigin = "https://b0cae98c.tahouri-pr141-isolated-preview.pages.dev";
 const licenseApi = "https://tahouri-pr141-legacy-migration-e2e-20261122.asadtahouri1986.workers.dev/api";
 const guardianApi = "https://tahouri-guardian-rsa-e2e-20261216.asadtahouri1986.workers.dev/api";
 
@@ -23,7 +23,9 @@ async function fetchWithRetry(url, options = {}, attempts = 12) {
 const indexResponse = await fetchWithRetry(previewOrigin + "/");
 assert.equal(indexResponse.status, 200, "isolated Pages preview must load");
 const indexHtml = await indexResponse.text();
-assert.match(indexHtml, /guardianPreviewConfig\.js\?v=1\.1/, "preview must load the cache-busted config");
+const configTag = indexHtml.match(/<script[^>]*guardianPreviewConfig[^>]*>/)?.[0] || "MISSING";
+console.log("PREVIEW_CONFIG_TAG:", configTag);
+assert.match(indexHtml, /guardianPreviewConfig\.js\?v=1\.2/, "preview must load the cache-busted config");
 
 const configResponse = await fetchWithRetry(previewOrigin + "/engine/core/guardianPreviewConfig.js?v=1.2");
 assert.equal(configResponse.status, 200, "preview config asset must load");
