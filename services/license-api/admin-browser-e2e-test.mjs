@@ -125,6 +125,55 @@ try {
   assert.equal(await page.locator("#bulkProfilesFile").inputValue(), "",
     "The bulk file input must be cleared after successful one-time code display.");
 
+  // Exercise the real LicenseClient with browser WebCrypto + IndexedDB against the in-memory Worker.
+  // This is intentionally separate from the direct-fetch RSA harness below.
+  await page.addScriptTag({ path: "../../engine/core/tahouriDeviceIdentity.js" });
+  await page.addScriptTag({ path: "../../engine/core/tahouriLicenseClient.js" });
+  await page.addScriptTag({ path: "../../engine/core/tahouriEntitlementVerifier.js" });
+  await page.evaluate(baseUrl => {
+    window.TahouriServiceConfig = {
+      enabled: true,
+      mode: "preview",
+      apiBaseUrl: baseUrl + "/api",
+      requestTimeoutMs: 8000,
+      productId: "tahouri-edu",
+      entitlementVersion: 1
+    };
+  }, baseUrl);
+
+  const clientActivation = await page.evaluate(async ({ code, studentId, gradeId }) => {
+    const firstIdentity = await window.TahouriDeviceIdentity.getOrCreate();
+    const response = await window.TahouriLicenseClient.activate({ code, studentId, gradeId });
+    const verification = await window.TahouriEntitlementVerifier.verifyEnvelope(response.entitlement);
+    const secondIdentity = await window.TahouriDeviceIdentity.getOrCreate();
+    return {
+      valid: response.valid,
+      studentId: response.entitlement?.claims?.studentId,
+      gradeScope: response.entitlement?.claims?.gradeScope,
+      installationBinding: response.entitlement?.claims?.installationBinding,
+      installationId: firstIdentity.installationId,
+      sameInstallation: firstIdentity.installationId === secondIdentity.installationId,
+      signatureVerified: verification.valid,
+      verificationReason: verification.reason || null
+    };
+  }, {
+    code: bulkIssueBody.codes.find(item => item.studentId === "synthetic-bulk-01").code,
+    studentId: "synthetic-bulk-01",
+    gradeId: "grade2"
+  });
+  assert.equal(clientActivation.valid, true,
+    "The real browser LicenseClient must activate through the Worker.");
+  assert.equal(clientActivation.studentId, "synthetic-bulk-01");
+  assert.equal(clientActivation.gradeScope, "grade2");
+  assert.equal(clientActivation.installationBinding, clientActivation.installationId,
+    "The Worker entitlement must bind to the IndexedDB-backed browser installation.");
+  assert.equal(clientActivation.sameInstallation, true,
+    "The browser installation identity must persist across client calls.");
+  assert.equal(clientActivation.signatureVerified, true,
+    "The real browser entitlement verifier must accept the Worker's signed response.");
+  assert.match(clientActivation.installationId, /^inst_/);
+  console.log("PASS: real browser TahouriLicenseClient -> IndexedDB/WebCrypto identity -> synthetic Worker -> signed entitlement verification.");
+
   const academicYear = "1405";
   const installOne = "browser-e2e-installation-one";
   // Reuse one browser-generated RSA identity and sign every activation request.
