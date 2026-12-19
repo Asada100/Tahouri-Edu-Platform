@@ -76,12 +76,20 @@ async function main() {
     assert.equal(localActivation.valid, true, "The existing test-mode activation path must remain functional.");
     assert.equal(manager.isGradeActivated("grade6", profile.studentId), true);
     assert.equal(manager.isActivated(profile.studentId), true);
+    assert.equal(manager.getProfileLicenses(profile.studentId).length, 1,
+        "Local test mode may continue to read its local activation record.");
 
     window.TahouriServiceConfig.mode = "production";
     assert.equal(manager.isGradeActivated("grade6", profile.studentId), false,
         "Unsigned LocalStorage licenses must not authorize a production profile.");
     assert.equal(manager.isActivated(profile.studentId), false,
         "Generic production activation status must not trust unsigned LocalStorage licenses.");
+    assert.equal(manager.getProfileLicenses(profile.studentId).length, 0,
+        "Remote production mode must not count unsigned legacy LocalStorage licenses.");
+    window.TahouriServiceConfig.mode = "preview";
+    assert.equal(manager.getProfileLicenses(profile.studentId).length, 0,
+        "Isolated preview mode must also reject unsigned local license records.");
+    window.TahouriServiceConfig.mode = "production";
 
     function makeClaims(studentId, gradeScope, licenseId) {
         return {
@@ -127,12 +135,19 @@ async function main() {
         "A verified remote entitlement must authorize its bound grade.");
     assert.equal(manager.isGradeActivated("grade5", profile.studentId), false,
         "A verified entitlement must not authorize a different grade.");
+    const selectedProfileLicenses = manager.getProfileLicenses(profile.studentId);
+    assert.equal(selectedProfileLicenses.length, 1,
+        "Only the currently verified signed entitlement should be returned in remote mode.");
+    assert.equal(selectedProfileLicenses[0].source, "signed-entitlement");
+    assert.equal(selectedProfileLicenses[0].licenseId, claims.licenseId);
 
     currentDevicePublicKeyPem = replacementDevicePublicKeyPem;
     assert.equal(await manager.initializeRemoteEntitlement(), false,
         "A copied signed offline lease must be rejected when the local device key changes, even if its installation ID is copied.");
     assert.equal(manager.isGradeActivated("grade6", profile.studentId), false,
         "A mismatched local device key must not authorize the profile offline.");
+    assert.equal(manager.getProfileLicenses(profile.studentId).length, 0,
+        "A device-key mismatch must also remove the remote license from the profile list.");
     currentDevicePublicKeyPem = devicePublicKeyPem;
     assert.equal(await manager.initializeRemoteEntitlement(), true,
         "Restoring the exact bound device key must restore eligibility of the unexpired signed lease.");

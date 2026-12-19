@@ -976,25 +976,36 @@
             );
 
         if (!normalizedStudentId) {
-
             return [];
+        }
 
+        // Remote production and isolated preview modes must never count
+        // unsigned legacy LocalStorage records as active licenses.
+        if (isRemoteEntitlementMode()) {
+            const claims = verifiedRemoteEntitlement;
+            if (!claims ||
+                normalizeStudentId(claims.studentId) !== normalizedStudentId ||
+                !hasValidRemoteEntitlement(claims.gradeScope)) {
+                return [];
+            }
+
+            return [{
+                id: claims.licenseId,
+                licenseId: claims.licenseId,
+                studentId: claims.studentId,
+                gradeId: claims.gradeScope,
+                academicYear: claims.academicYear,
+                validFrom: claims.validFrom,
+                validUntil: claims.validUntil,
+                status: "active",
+                source: "signed-entitlement"
+            }];
         }
 
         return getActiveLicenses()
-            .filter(
-                function (license) {
-
-                    return (
-                        normalizeStudentId(
-                            license.studentId
-                        ) ===
-                        normalizedStudentId
-                    );
-
-                }
-            );
-
+            .filter(function (license) {
+                return normalizeStudentId(license.studentId) === normalizedStudentId;
+            });
     }
 
 
@@ -1831,6 +1842,13 @@
             }
 
             verifiedRemoteEntitlement = claims;
+            if (window.EventManager && typeof window.EventManager.emit === "function") {
+                window.EventManager.emit("remoteEntitlementSelectionComplete", {
+                    active: true,
+                    studentId: claims.studentId,
+                    gradeId: claims.gradeScope
+                });
+            }
             return {valid:true,remote:true,entitlement:response.entitlement,license:claims,studentId};
         } catch (error) {
             console.warn("License Manager: Remote activation unavailable.", error);
@@ -2020,10 +2038,18 @@
                     }
                 }
 
-                return Boolean(
+                const selected = Boolean(
                     verifiedRemoteEntitlement &&
                     hasValidRemoteEntitlement(activeGradeId)
                 );
+                if (window.EventManager && typeof window.EventManager.emit === "function") {
+                    window.EventManager.emit("remoteEntitlementSelectionComplete", {
+                        active: selected,
+                        studentId: activeStudentId,
+                        gradeId: activeGradeId
+                    });
+                }
+                return selected;
             }
 
             // Recover an existing device-bound lease using both the authenticated

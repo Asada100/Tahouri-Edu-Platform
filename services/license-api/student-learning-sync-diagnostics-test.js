@@ -7,9 +7,15 @@ const vm = require("node:vm");
 
 const source = fs.readFileSync(path.join(__dirname, "../../engine/core/studentLearningSync.js"), "utf8");
 
-function createHarness({ validEntitlement }) {
+function createHarness({ validEntitlement, identityAuthenticated = false }) {
     const events = [];
+    const listeners = new Map();
     const storage = new Map();
+    const timers = new Map();
+    const intervals = [];
+    const identityCalls = [];
+    let nextTimerId = 1;
+    let entitlement = validEntitlement;
     const profile = { studentId: "sync-diagnostics-student", grade: "grade6" };
     const datasets = {
         progress: {}, statistics: { overall: {}, subjects: {}, chapters: {}, activities: {} },
@@ -18,20 +24,31 @@ function createHarness({ validEntitlement }) {
         notifications: [], spellingPerformance: { answers: [], targetAnswers: [] },
         questionPerformance: {}
     };
+    const eventManager = {
+        on(name, callback) {
+            if (!listeners.has(name)) listeners.set(name, []);
+            listeners.get(name).push(callback);
+        },
+        emit(name, value) {
+            events.push({ name, value });
+            (listeners.get(name) || []).forEach(callback => callback(value));
+        }
+    };
     const window = {
         navigator: { onLine: true },
         addEventListener() {},
-        setInterval() {},
-        EventManager: { on() {}, emit(name, value) { events.push({ name, value }); } },
+        setInterval(callback, delay) { intervals.push({ callback, delay }); return intervals.length; },
+        EventManager: eventManager,
         ProfileManager: { get() { return profile; } },
         LicenseManager: {
-            hasValidRemoteEntitlement() { return validEntitlement; },
+            hasValidRemoteEntitlement() { return entitlement; },
             getVerifiedRemoteEntitlementClaims() {
-                return validEntitlement
+                return entitlement
                     ? { studentId: profile.studentId, gradeScope: profile.grade, licenseId: "license-test" }
                     : null;
             }
         },
+        ActivationGate: { ready: Promise.resolve(true) },
         StudentDataTransfer: {
             exportProfileData() { return datasets; },
             applyProfileData() {}
@@ -44,21 +61,49 @@ function createHarness({ validEntitlement }) {
             }
         }
     };
-    const document = { readyState: "loading", addEventListener() {} };
+    if (identityAuthenticated) {
+        window.TahouriStudentIdentity = {
+            isAuthenticated() { return true; },
+            async syncLearningData(action, revision, datasets, studentId, gradeId) {
+                identityCalls.push({ action, revision, studentId, gradeId });
+                return action === "pull"
+                    ? { ok: true, revision: 0, datasets }
+                    : { ok: true, revision: 1 };
+            }
+        };
+    }
+    const document = { readyState: "complete", addEventListener() {} };
     const localStorage = {
         getItem(key) { return storage.has(key) ? storage.get(key) : null; },
         setItem(key, value) { storage.set(key, String(value)); }
     };
     const context = {
         window, document, localStorage, console, Date, JSON, Object, Array, Map, Set,
-        Number, String, Error, Promise, setTimeout, clearTimeout
+        Number, String, Error, Promise,
+        setTimeout(callback, delay) {
+            const id = nextTimerId++;
+            timers.set(id, { callback, delay });
+            return id;
+        },
+        clearTimeout(id) { timers.delete(id); }
     };
     vm.runInNewContext(source, context, { filename: "studentLearningSync.js" });
-    return { sync: window.StudentLearningSync, events };
+    return {
+        sync: window.StudentLearningSync, events, timers, intervals, profile, identityCalls,
+        setEntitlement(value) { entitlement = value; },
+        emit: eventManager.emit.bind(eventManager)
+    };
 }
 
-async function testMissingVerifiedEntitlementIsVisible() {
+async function testMissingVerifiedEntitlementIsVisibleAndNeverScheduled() {
     const harness = createHarness({ validEntitlement: false });
+    await Promise.resolve();
+    assert.equal(harness.timers.size, 0, "startup without entitlement must not queue a sync");
+    assert.equal(harness.intervals.length, 0, "sync must not install a polling interval");
+    harness.emit("activityFinished", {});
+    harness.emit("remoteEntitlementSelectionComplete", { active: false });
+    assert.equal(harness.timers.size, 0, "events without entitlement must not queue a sync");
+
     await assert.rejects(harness.sync.syncNow(), /مجوز آنلاین/);
     const status = harness.sync.getStatus();
     assert.equal(status.state, "error");
@@ -67,8 +112,32 @@ async function testMissingVerifiedEntitlementIsVisible() {
         event.name === "studentLearningSyncStatus" && event.value.state === "error"));
 }
 
+async function testEntitlementReadySchedulesAndProfileSwitchCancels() {
+    const harness = createHarness({ validEntitlement: false });
+    await Promise.resolve();
+    harness.setEntitlement(true);
+    harness.emit("remoteEntitlementSelectionComplete", {
+        active: true, studentId: harness.profile.studentId, gradeId: harness.profile.grade
+    });
+    assert.equal(harness.timers.size, 1, "verified entitlement should schedule one sync");
+
+    harness.emit("profileChanged", { studentId: "another-student" });
+    assert.equal(harness.timers.size, 0, "profile change must cancel pending sync until revalidation");
+
+    harness.setEntitlement(false);
+    harness.emit("remoteEntitlementSelectionComplete", { active: false });
+    assert.equal(harness.timers.size, 0, "unlicensed profile must remain unscheduled");
+
+    harness.setEntitlement(true);
+    harness.emit("remoteEntitlementSelectionComplete", {
+        active: true, studentId: harness.profile.studentId, gradeId: harness.profile.grade
+    });
+    assert.equal(harness.timers.size, 1, "successful entitlement revalidation should schedule sync");
+}
+
 async function testSuccessfulFirstSyncExposesConfirmedRevision() {
     const harness = createHarness({ validEntitlement: true });
+    await Promise.resolve();
     const result = await harness.sync.syncNow();
     const status = harness.sync.getStatus();
     assert.equal(result.revision, 1);
@@ -76,6 +145,22 @@ async function testSuccessfulFirstSyncExposesConfirmedRevision() {
     assert.equal(status.details.revision, 1);
     assert.ok(harness.events.some(event =>
         event.name === "studentLearningSyncStatus" && event.value.state === "synced"));
+}
+
+async function testGoogleIdentitySyncStillUsesVerifiedEntitlement() {
+    const harness = createHarness({ validEntitlement: true, identityAuthenticated: true });
+    const result = await harness.sync.syncNow();
+    assert.equal(result.revision, 1);
+    assert.deepEqual(harness.identityCalls.map(call => call.action), ["pull", "push"]);
+    assert.ok(harness.identityCalls.every(call =>
+        call.studentId === harness.profile.studentId && call.gradeId === harness.profile.grade));
+}
+
+async function testGoogleIdentityCannotBypassEntitlementGate() {
+    const harness = createHarness({ validEntitlement: false, identityAuthenticated: true });
+    await assert.rejects(harness.sync.syncNow(), /مجوز آنلاین/);
+    assert.equal(harness.identityCalls.length, 0,
+        "Google identity alone must never bypass the verified device entitlement gate.");
 }
 
 function streakDataset(status, completedAt) {
@@ -113,7 +198,6 @@ function testDailyStreakStatusMergesMonotonically() {
     assert.equal(twoWay.dailyStreak.days["2026-11-26"].status, "completed");
     assert.equal(twoWay.dailyStreak.days["2026-11-26"].completedAt, "2026-11-26T10:15:00.000Z");
 }
-
 
 async function testGoogleIdentityCannotSyncAnotherProfile() {
     const identitySource = fs.readFileSync(
@@ -158,16 +242,22 @@ async function testGoogleIdentityCannotSyncAnotherProfile() {
     assert.deepEqual(match.calls.map(call => call.url.split("/").pop()), ["me", "learning-data"]);
 }
 
+
 (async () => {
-    await testMissingVerifiedEntitlementIsVisible();
+    await testMissingVerifiedEntitlementIsVisibleAndNeverScheduled();
+    await testEntitlementReadySchedulesAndProfileSwitchCancels();
     await testSuccessfulFirstSyncExposesConfirmedRevision();
-    testDailyStreakStatusMergesMonotonically();
+    await testGoogleIdentitySyncStillUsesVerifiedEntitlement();
+    await testGoogleIdentityCannotBypassEntitlementGate();
     await testGoogleIdentityCannotSyncAnotherProfile();
-    console.log("PASS: Google identity cannot pull data for a different active profile");
-    console.log("PASS: matching Google identity can sync its own profile");
-    console.log("PASS: missing verified entitlement is visible to the profile UI");
+    testDailyStreakStatusMergesMonotonically();
+    console.log("PASS: no background sync is scheduled without a verified profile entitlement");
+    console.log("PASS: matching Google identity keeps its identity sync path after entitlement verification");
+    console.log("PASS: Google identity alone cannot bypass the signed entitlement gate");
+    console.log("PASS: mismatched Google identity cannot sync another active profile");
+    console.log("PASS: entitlement readiness schedules sync and profile changes cancel pending work");
     console.log("PASS: successful sync exposes only the server-confirmed revision");
-    console.log("PASS: daily streak status and completion timestamp merge in two-way and three-way sync");
+    console.log("PASS: daily streak status and completion timestamp merge monotonically");
     console.log("RESULT: student learning sync diagnostics tests passed.");
 })().catch(error => {
     console.error("FAIL:", error);

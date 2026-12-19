@@ -212,11 +212,6 @@
             !/^grade[1-6]$/.test(String(profile.grade || ""))) {
             throw new Error("پروفایل فعال برای همگام‌سازی معتبر نیست.");
         }
-        if (window.TahouriStudentIdentity &&
-            typeof window.TahouriStudentIdentity.isAuthenticated === "function" &&
-            window.TahouriStudentIdentity.isAuthenticated()) {
-            return { profile, studentId:profile.studentId, gradeId:profile.grade, identity:true };
-        }
         if (!window.LicenseManager ||
             typeof window.LicenseManager.hasValidRemoteEntitlement !== "function" ||
             !window.LicenseManager.hasValidRemoteEntitlement(profile.grade)) {
@@ -228,7 +223,16 @@
             claims.gradeScope !== profile.grade || !claims.licenseId) {
             throw new Error("مجوز تأییدشده با پروفایل فعال مطابقت ندارد.");
         }
-        return { profile, studentId: profile.studentId, gradeId: profile.grade, licenseId: claims.licenseId };
+        const identity = Boolean(window.TahouriStudentIdentity &&
+            typeof window.TahouriStudentIdentity.isAuthenticated === "function" &&
+            window.TahouriStudentIdentity.isAuthenticated());
+        return {
+            profile,
+            studentId: profile.studentId,
+            gradeId: profile.grade,
+            licenseId: claims.licenseId,
+            identity
+        };
     }
 
     function readBase(studentId) {
@@ -351,26 +355,54 @@
         return activeRun;
     }
 
-    function schedule(delay) {
+    function hasActiveEntitlement() {
+        try {
+            const profile = window.ProfileManager && window.ProfileManager.get();
+            if (!profile || !window.LicenseManager ||
+                typeof window.LicenseManager.hasValidRemoteEntitlement !== "function" ||
+                !window.LicenseManager.hasValidRemoteEntitlement(profile.grade) ||
+                typeof window.LicenseManager.getVerifiedRemoteEntitlementClaims !== "function") {
+                return false;
+            }
+            const claims = window.LicenseManager.getVerifiedRemoteEntitlementClaims();
+            return Boolean(claims && claims.studentId === profile.studentId &&
+                claims.gradeScope === profile.grade && claims.licenseId);
+        } catch (_) {
+            return false;
+        }
+    }
+
+    function clearScheduledSync() {
         if (scheduledTimer) clearTimeout(scheduledTimer);
+        scheduledTimer = null;
+    }
+
+    function schedule(delay) {
+        clearScheduledSync();
+        // Never queue background work for an unlicensed or mismatched profile.
+        if (!hasActiveEntitlement()) return false;
         scheduledTimer = setTimeout(() => {
             scheduledTimer = null;
+            if (!hasActiveEntitlement()) return;
             syncNow().catch(() => {
-                // Local data remains the retry queue; retry on connectivity and next startup.
+                // Retryable failures are handled by syncNow; local data remains safe.
             });
         }, Number(delay) >= 0 ? Number(delay) : 2500);
+        return true;
     }
 
     function initialize() {
         if (window.EventManager && typeof window.EventManager.on === "function") {
-            window.EventManager.on("profileChanged", () => schedule(1500));
+            window.EventManager.on("profileChanged", () => clearScheduledSync());
+            window.EventManager.on("remoteEntitlementSelectionComplete", event => {
+                if (event && event.active && hasActiveEntitlement()) schedule(1500);
+                else clearScheduledSync();
+            });
             window.EventManager.on("activityFinished", () => schedule(2500));
         }
         window.addEventListener("online", () => schedule(1000));
         window.addEventListener("focus", () => schedule(2500));
-        window.setInterval(() => {
-            if (!window.navigator || window.navigator.onLine !== false) schedule(0);
-        }, 60000);
+        // Startup is gated by ActivationGate.ready; no polling loop is needed.
         if (window.ActivationGate && window.ActivationGate.ready &&
             typeof window.ActivationGate.ready.then === "function") {
             window.ActivationGate.ready.then(() => schedule(5000)).catch(() => {});

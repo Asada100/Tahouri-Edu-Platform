@@ -120,8 +120,12 @@ assert(
     licenseClient.includes("deviceSignature: signed.signature") &&
     learningSync.includes("hasValidRemoteEntitlement(profile.grade)") &&
     learningSync.includes("getVerifiedRemoteEntitlementClaims") &&
-    learningSync.includes("window.setInterval") &&
-    learningSync.includes("}, 60000)") &&
+    learningSync.includes("hasActiveEntitlement()") &&
+    learningSync.includes("clearScheduledSync()") &&
+    learningSync.includes("remoteEntitlementSelectionComplete") &&
+    !learningSync.includes("window.setInterval") &&
+    learningSync.includes("context.identity") &&
+    learningSync.includes("window.TahouriStudentIdentity.syncLearningData") &&
     learningSync.includes('window.addEventListener("online"') &&
     learningSync.includes('window.EventManager.on("profileChanged"') &&
     learningSync.includes("mergeThreeWay") &&
