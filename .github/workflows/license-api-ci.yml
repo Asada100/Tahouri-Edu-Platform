@@ -79,6 +79,9 @@ jobs:
       - name: Guardian RSA Worker end-to-end regression
         run: npm run guardian-rsa-unification-e2e-test
 
+      - name: Guardian RSA client and UI contract regression
+        run: npm run guardian-rsa-client-contract-test
+
       - name: Install isolated browser test runner
         run: |
           npm install --no-save --package-lock=false --ignore-scripts playwright@1.65.1
