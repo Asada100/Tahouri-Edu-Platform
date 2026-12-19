@@ -166,5 +166,8 @@ jobs:
         run: npm run integration-test
       - name: Migration verification
         run: npm run migration-test
+
+      - name: Clean database schema migration chain test
+        run: npm run schema-migration-chain-test
       - name: Backup and recovery verification
         run: npm run backup-recovery-test
