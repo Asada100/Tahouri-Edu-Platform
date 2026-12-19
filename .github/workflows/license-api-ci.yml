@@ -76,6 +76,9 @@ jobs:
       - name: Google student identity and learning recovery end-to-end test
         run: node worker-http-e2e-test.mjs
 
+      - name: Guardian RSA Worker end-to-end regression
+        run: npm run guardian-rsa-unification-e2e-test
+
       - name: Install isolated browser test runner
         run: |
           npm install --no-save --package-lock=false --ignore-scripts playwright@1.65.1
