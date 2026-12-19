@@ -101,7 +101,7 @@ try {
   assert.equal(healthResponse.status, 200, "HTTP health route must return 200: " + JSON.stringify({ health, databaseError }));
   assert.equal(health.ok, true);
   assert.equal(health.database, "connected");
-  assert.equal(health.schemaVersion, 17);
+  assert.ok(health.schemaVersion >= 17, "Schema must include student identity migration 0017 and later additive migrations.");
   assert.equal(health.capabilities.learningDataSync, true);
   assert.equal(health.capabilities.signedEntitlementExtension, true);
   assert.equal(health.capabilities.studentIdentity, true);
