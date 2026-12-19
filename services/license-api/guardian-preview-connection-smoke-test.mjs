@@ -69,4 +69,11 @@ async function assertPreflight(api, path, label) {
 await assertPreflight(licenseApi, "/licenses/activate", "License API");
 await assertPreflight(guardianApi, "/students/guardian-link-requests/challenge", "Guardian API");
 
+const guardianUnauthenticated = await fetchWithRetry(guardianApi + "/guardians/students", {
+  headers: { Origin: previewOrigin }
+});
+assert.equal(guardianUnauthenticated.status, 401, "Guardian API route must respond and deny an unauthenticated session");
+assert.equal(guardianUnauthenticated.headers.get("access-control-allow-origin"), previewOrigin);
+
+
 console.log("PASS: deployed Pages preview config, isolated License Worker health/public key/CORS, and Guardian Worker CORS are aligned.");
