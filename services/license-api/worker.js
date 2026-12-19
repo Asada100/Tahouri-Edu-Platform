@@ -34,7 +34,9 @@ function cookieHeader(value, maxAge) {
 function allowedOrigin(request, env) {
   const origin = request.headers.get("Origin");
   const requestOrigin = new URL(request.url).origin;
-  const allowed = [requestOrigin, env.ADMIN_ORIGIN, env.APP_ORIGIN].filter(Boolean);
+  const allowed = [requestOrigin, env.ADMIN_ORIGIN, env.APP_ORIGIN, env.APP_ORIGIN_EXTRA, env.APP_ORIGIN_EXTRA_2]
+    .flatMap(value => String(value || "").split(",").map(item => item.trim()))
+    .filter(Boolean);
   return origin && allowed.includes(origin) ? origin : null;
 }
 function corsHeaders(request, env) {
