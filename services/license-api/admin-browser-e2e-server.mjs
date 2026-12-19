@@ -82,6 +82,17 @@ const server = createServer(async (incoming, outgoing) => {
       const audit = db.prepare("SELECT COUNT(*) AS count FROM audit_log WHERE event_type='device.admin_recovered' AND license_id=?").get(licenseId);
       outgoing.writeHead(200, {"content-type":"application/json"}); outgoing.end(JSON.stringify({slots,pairing,auditCount:Number(audit?.count||0)})); return;
     }
+    const testAsset = {
+      "/__test/assets/tahouriDeviceIdentity.js": "../../engine/core/tahouriDeviceIdentity.js",
+      "/__test/assets/tahouriLicenseClient.js": "../../engine/core/tahouriLicenseClient.js",
+      "/__test/assets/tahouriEntitlementVerifier.js": "../../engine/core/tahouriEntitlementVerifier.js"
+    }[incoming.url];
+    if (testAsset && incoming.method === "GET") {
+      const source = await readFile(new URL(testAsset, import.meta.url), "utf8");
+      outgoing.writeHead(200, { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store" });
+      outgoing.end(source);
+      return;
+    }
     if (incoming.url === "/__test/health") {
       outgoing.writeHead(200, { "content-type": "application/json" });
       outgoing.end(JSON.stringify({ ok: true, database: "sqlite-memory", environment: "synthetic-only" }));
