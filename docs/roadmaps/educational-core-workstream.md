@@ -92,7 +92,8 @@ At the beginning of each new conversation:
 - Added the multi-stage regression script to the required PR workflow so the check runs on PR updates.
 - Existing engine regression coverage remains in place for stage transitions, retry/no-retry, session restore, scoring, final result emission, and invalid category references.
 - Automated execution result: PASS on commit `0b4fa24568369556164d92145ed15f5232954280`; both `Required PR Gate` and `Multi-stage Classification Engine Checks` completed successfully, including the new UI regression.
-- Manual mouse/touch interaction and back-navigation acceptance: pending browser verification in an online preview; no local server is required.
+- Manual mouse/touch interaction and back-navigation acceptance: pending browser verification in the isolated Cloudflare Pages preview; no local server is required.
+- Browser-level regression harness added under `tests/browser/` using Playwright against the real activity JSON and existing Classification engine/screen. It covers both choice stages, final drag/drop stage, wrong-answer retry, authored instruction, result rendering, and return navigation. CI execution pending.
 - No changes to the engine architecture, Jigsaw, Production, Worker, D1, or student data.
 
 - Created a dedicated Cloudflare Pages project `tahouri-educational-core-preview` for this workstream branch only. Preview deployment is enabled only for `work/educational-core-workstream-20261219`; production deployments are disabled. No Production Pages, Worker, D1, or student data were changed.

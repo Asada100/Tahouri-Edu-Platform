@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Multi-stage classification browser regression</title>
+<link rel="stylesheet" href="../../engine/ui/classificationEngine.css">
+<style>body{font-family:Tahoma,Arial,sans-serif;background:#f4f6f8;margin:0;padding:16px}</style>
+</head>
+<body>
+<div id="app">در حال آماده‌سازی آزمون…</div>
+<script>
+window.EventManager = { on() {}, emit() {} };
+window.ActivityManager = { finish(result) { window.__finishedResult = result; } };
+window.App = { showActivities() { window.__backCount = (window.__backCount || 0) + 1; } };
+</script>
+<script src="../../engine/activity/activityResult.js"></script>
+<script src="../../engine/question/classificationProvider.js"></script>
+<script src="../../engine/activity/classificationTypes/classificationTypeRegistry.js"></script>
+<script src="../../engine/activity/classificationTypes/choiceClassification.js"></script>
+<script src="../../engine/activity/classificationTypes/multiStageClassification.js"></script>
+<script src="../../engine/activity/classificationEngine.js"></script>
+<script src="../../engine/ui/classificationScreen.js"></script>
+<script>
+(async function () {
+  const response = await fetch('../../content/grades/grade6/science/chapter1/multiStageAnimalJourney/activity.json');
+  if (!response.ok) throw new Error('Could not load real activity JSON: ' + response.status);
+  const activity = await response.json();
+  window.__startActivity = function () {
+    const state = window.ClassificationEngine.start(activity);
+    window.ClassificationScreen.currentActivity = activity;
+    window.ClassificationScreen.currentState = state;
+    window.ClassificationScreen.lastMessage = '';
+    window.ClassificationScreen.show(state);
+  };
+  window.__startActivity();
+  window.__ready = true;
+})().catch(error => {
+  window.__harnessError = String(error && error.stack || error);
+});
+</script>
+</body>
+</html>
