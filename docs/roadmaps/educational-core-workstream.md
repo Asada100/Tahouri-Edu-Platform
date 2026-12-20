@@ -91,9 +91,13 @@ At the beginning of each new conversation:
 - Added a UI regression to `tests/multistage-classification-engine.test.js` that loads the real activity JSON and checks each stage's title, instruction, categories, and drag/drop mode.
 - Added the multi-stage regression script to the required PR workflow so the check runs on PR updates.
 - Existing engine regression coverage remains in place for stage transitions, retry/no-retry, session restore, scoring, final result emission, and invalid category references.
-- Automated execution result: pending the PR workflow run after this commit. No PASS is claimed until the job completes successfully.
-- Manual mouse/touch interaction and back-navigation acceptance: still pending browser verification.
+- Automated execution result: PASS on commit `0b4fa24568369556164d92145ed15f5232954280`; both `Required PR Gate` and `Multi-stage Classification Engine Checks` completed successfully, including the new UI regression.
+- Manual mouse/touch interaction and back-navigation acceptance: pending browser verification in an online preview; no local server is required.
 - No changes to the engine architecture, Jigsaw, Production, Worker, D1, or student data.
 
+- Created a dedicated Cloudflare Pages project `tahouri-educational-core-preview` for this workstream branch only. Preview deployment is enabled only for `work/educational-core-workstream-20261219`; production deployments are disabled. No Production Pages, Worker, D1, or student data were changed.
+- The Pages project is connected to the repository and configured, but it has not yet produced a deployment. The next branch commit will trigger the first online preview build.
+- PR160 remains open and Draft; it has not been merged.
+
 ### Next task
-Run and inspect the new PR regression job. If it passes, continue browser-level acceptance of pointer interactions, retry behavior, result rendering, and return navigation before marking this activity complete.
+Verify the first Cloudflare Pages preview deployment reaches success, then perform browser-level acceptance of the activity's choice/drag-drop pointer interactions, retry behavior, result rendering, and return navigation in that online preview.
