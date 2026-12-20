@@ -5,13 +5,22 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 
 const finished = [];
+const appElement = { innerHTML: '' };
 const context = {
   console: { log() {}, warn() {}, error() {} },
+  document: {
+    getElementById(id) { return id === 'app' ? appElement : null; },
+    querySelectorAll() { return []; },
+    querySelector() { return null; }
+  },
   ActivityManager: { finish(result) { finished.push(result); } },
   Set, String, Object, Array, Number, Math, JSON, Error
 };
 context.window = context;
-context.EventManager = { emit(name, payload) { if (name === 'activityFinished') finished.push(payload); } };
+context.EventManager = {
+  on() {},
+  emit(name, payload) { if (name === 'activityFinished') finished.push(payload); }
+};
 
 for (const path of [
   'engine/activity/activityResult.js',
@@ -126,3 +135,39 @@ assert.throws(() => context.ClassificationProvider.getContent({
 }), /Invalid categoryId/);
 
 console.log('Multi-stage classification regression checks passed');
+
+
+// Real activity UI regression: each authored stage must retain its title,
+// instruction, categories, and interaction mode in the rendered screen.
+const realActivityPath = 'content/grades/grade6/science/chapter1/multiStageAnimalJourney/activity.json';
+const realActivity = JSON.parse(fs.readFileSync(realActivityPath, 'utf8'));
+vm.runInNewContext(fs.readFileSync('engine/ui/classificationScreen.js', 'utf8'), context, {
+  filename: 'engine/ui/classificationScreen.js'
+});
+const screen = context.ClassificationScreen;
+screen.currentActivity = realActivity;
+realActivity.classification.stages.forEach((stage, index) => {
+  const state = {
+    mode: 'multiStage',
+    currentStage: index,
+    totalStages: realActivity.classification.stages.length,
+    items: stage.items,
+    categories: stage.categories,
+    instruction: stage.instruction,
+    classifications: {},
+    classifiedItems: 0,
+    totalClassifiedItems: index * stage.items.length,
+    totalItems: realActivity.classification.stages.reduce((sum, item) => sum + item.items.length, 0)
+  };
+  screen.currentState = state;
+  screen.show(state);
+  assert.ok(appElement.innerHTML.includes(stage.title), `stage ${index + 1} title must render`);
+  assert.ok(appElement.innerHTML.includes(stage.instruction), `stage ${index + 1} instruction must render`);
+  for (const category of stage.categories) {
+    assert.ok(appElement.innerHTML.includes(category.title), `stage ${index + 1} category ${category.title} must render`);
+  }
+  if (stage.mode === 'dragDrop') {
+    assert.ok(appElement.innerHTML.includes('classificationDragMode'), 'drag/drop stage must render drag/drop mode');
+    assert.ok(appElement.innerHTML.includes('جانوران را با ماوس یا انگشت بگیر و در دسته مناسب رها کن.'), 'authored drag/drop instruction must be preserved');
+  }
+});

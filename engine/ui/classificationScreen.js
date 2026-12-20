@@ -111,9 +111,9 @@ const ClassificationScreen = {
             return `<button type="button" class="classificationItem ${status}" data-item-id="${ClassificationScreen.escapeAttribute(item.id)}" ${classified || state.finished ? "disabled" : ""}>${content}</button>`;
         }).join("");
 
-        const instruction = isDragDrop
+        const instruction = state.instruction || (isDragDrop
             ? "هر مورد را بگیر و در دسته مناسب رها کن."
-            : (state.instruction || "هر مورد را در دسته مناسب قرار بده");
+            : "هر مورد را در دسته مناسب قرار بده");
 
         app.innerHTML = `<div class="screen classificationScreen classificationMode-${ClassificationScreen.escapeAttribute(mode)} ${isDragDrop ? "classificationDragMode" : ""} ${activity.id === "parityTrain" ? "classificationActivity-parityTrain" : ""}" dir="rtl">
             <h1>${ClassificationScreen.escapeHTML(activity.title || "دسته‌بندی")}</h1>
