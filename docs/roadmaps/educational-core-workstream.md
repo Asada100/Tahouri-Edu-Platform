@@ -96,7 +96,7 @@ At the beginning of each new conversation:
 - No changes to the engine architecture, Jigsaw, Production, Worker, D1, or student data.
 
 - Created a dedicated Cloudflare Pages project `tahouri-educational-core-preview` for this workstream branch only. Preview deployment is enabled only for `work/educational-core-workstream-20261219`; production deployments are disabled. No Production Pages, Worker, D1, or student data were changed.
-- The Pages project is connected to the repository and configured, but it has not yet produced a deployment. The next branch commit will trigger the first online preview build.
+- First online preview deployment completed successfully: `https://work-educational-core-workst.tahouri-educational-core-preview.pages.dev` (Cloudflare deployment `93b2cba8`, commit `2364a53f001336066c803f2c9f98c4e49e977644`; initialize, clone, build, and deploy stages all succeeded).
 - PR160 remains open and Draft; it has not been merged.
 
 ### Next task
