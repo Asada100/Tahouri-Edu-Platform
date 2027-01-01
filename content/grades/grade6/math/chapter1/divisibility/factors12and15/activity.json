@@ -1,7 +1,7 @@
 {
   "id": "factors12and15",
-  "title": "🔎 راز عددها؛ شکار مقسوم‌علیه‌ها",
-  "description": "با عددهای گوناگون مقسوم‌علیه‌ها، مقسوم‌علیه‌های مشترک و رابطهٔ مضرب و مقسوم‌علیه را کشف کن.",
+  "title": "🔎 راز عددها؛ ماجرای مضرب‌ها",
+  "description": "با عددهای متنوع، مضرب‌ها، مضرب‌های مشترک و الگوهای دنباله‌ای را کشف کن.",
   "grade": "grade6",
   "subject": "math",
   "chapter": "chapter1",
@@ -12,7 +12,7 @@
     "questions": 10,
     "scorePerCorrect": 10,
     "allowRetry": true,
-    "mode": "divisors",
+    "mode": "multiples",
     "questionSource": "generated"
   }
 }
