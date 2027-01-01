@@ -1,0 +1,18 @@
+{
+  "id": "factors12and15",
+  "title": "🔎 راز عددها؛ شکار مقسوم‌علیه‌ها",
+  "description": "کشف مقسوم‌علیه‌های ۱۲ و ۱۵ و تشخیص مقسوم‌علیه‌های مشترک",
+  "grade": "grade6",
+  "subject": "math",
+  "chapter": "chapter1",
+  "type": "quiz",
+  "engine": "quiz",
+  "version": "1.0",
+  "settings": {
+    "questions": 10,
+    "scorePerCorrect": 10,
+    "allowRetry": true,
+    "mode": "divisors",
+    "questionSource": "file"
+  }
+}
