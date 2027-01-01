@@ -400,6 +400,22 @@ const QuizProvider = {
 
         if (
             mode ===
+            "multiples"
+        ) {
+
+            return this.generateMultipleQuestions(
+
+                activityData,
+
+                count
+
+            );
+
+        }
+
+
+        if (
+            mode ===
             "evenOddSum"
         ) {
 
@@ -964,6 +980,77 @@ const QuizProvider = {
 
     },
 
+
+    // =====================================
+    // DYNAMIC MULTIPLES DISCOVERY
+    // =====================================
+
+    generateMultipleQuestions: function (activityData, count) {
+        const questions = [];
+        const usedTexts = new Set();
+        const bases = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+        const add = (text, answer, options, explanation) => {
+            if (usedTexts.has(text) || !options.includes(answer)) return;
+            usedTexts.add(text);
+            questions.push({
+                type: 'quiz',
+                mode: 'multiples',
+                text: text,
+                answer: answer,
+                options: this.shuffle(options),
+                explanation: explanation
+            });
+        };
+        const choose = (answer, pool, isWrong = () => true) => {
+            const wrong = this.shuffle([
+                ...new Set(pool.map(Number)
+                    .filter(value => Number.isFinite(value) && String(value) !== String(answer) && isWrong(value))
+                    .map(String))
+            ]).slice(0, 3);
+            let candidate = 2;
+            while (wrong.length < 3) {
+                const value = candidate++;
+                if (String(value) !== String(answer) && !wrong.includes(String(value)) && isWrong(value)) {
+                    wrong.push(String(value));
+                }
+            }
+            return this.shuffle([String(answer), ...wrong]);
+        };
+        let attempt = 0;
+        while (questions.length < count && attempt++ < count * 60) {
+            const base = bases[this.randomInteger(0, bases.length - 1)];
+            const multiplier = this.randomInteger(2, 12);
+            const multiple = base * multiplier;
+            const kind = questions.length % 6;
+            if (kind === 0) {
+                const candidate = this.randomInteger(2, 12) * base;
+                add('آیا ' + candidate + ' مضرب ' + base + ' است؟', 'بله', ['بله', 'خیر'], candidate + ' = ' + base + ' × ' + (candidate / base) + '؛ پس مضرب ' + base + ' است.');
+            } else if (kind === 1) {
+                let candidate = this.randomInteger(2, 12) * base + 1;
+                if (candidate % base === 0) candidate++;
+                add('آیا ' + candidate + ' مضرب ' + base + ' است؟', 'خیر', ['بله', 'خیر'], candidate + ' را نمی‌توان به صورت حاصل‌ضرب ' + base + ' در یک عدد طبیعی نوشت.');
+            } else if (kind === 2) {
+                add('کدام عدد مضرب ' + base + ' است؟', String(multiple), choose(multiple, [base * 2, base * 3, base * 4, base * 5, base * 6, base * 7, base * 8, base * 9, base * 10, base * 11, base * 12, base * 2 + 1, base * 3 + 1]), multiple + ' = ' + base + ' × ' + multiplier + '؛ بنابراین مضرب ' + base + ' است.');
+            } else if (kind === 3) {
+                const next = (this.randomInteger(3, 10) + 1) * base;
+                const previous = next - base;
+                add('در دنبالهٔ مضرب‌های ' + base + '، بعد از ' + previous + ' چه عددی می‌آید؟', String(next), choose(next, [next - 2, next - 1, next + 1, next + 2, next + base, next - base]), 'با افزودن ' + base + ' به ' + previous + '، عدد ' + next + ' به دست می‌آید.');
+            } else if (kind === 4) {
+                const other = bases[this.randomInteger(0, bases.length - 1)];
+                const lcm = base * other;
+                const common = lcm * this.randomInteger(1, 4);
+                const wrong = [base * 2, other * 2, lcm + 1, common + 1, common + 2, base + other]
+                    .filter(value => value % base !== 0 || value % other !== 0);
+                add('کدام عدد مضرب مشترک ' + base + ' و ' + other + ' است؟', String(common), choose(common, wrong, value => value % base !== 0 || value % other !== 0), common + ' = ' + base + ' × ' + (common / base) + ' و ' + common + ' = ' + other + ' × ' + (common / other) + '؛ پس مضرب هر دو عدد است.');
+            } else {
+                const n = this.randomInteger(2, 9);
+                const sequence = [base, base * 2, base * 3, base * 4];
+                const answer = String(base * (n + 1));
+                add('سه مضرب پیاپی ' + base + ' عبارت‌اند از ' + (base * n) + '، ' + (base * (n + 1)) + ' و ' + (base * (n + 2)) + '. کدام عبارت دربارهٔ آن‌ها درست است؟', 'هر سه مضرب ' + base + ' هستند.', ['هر سه مضرب ' + base + ' هستند.', 'فقط عدد اول مضرب ' + base + ' است.', 'هیچ‌کدام مضرب ' + base + ' نیستند.', 'فقط عدد دوم مضرب ' + (base + 1) + ' است.'], 'هر عددی که از ضرب ' + base + ' در یک عدد طبیعی به دست آید، مضرب ' + base + ' است.');
+            }
+        }
+        return this.shuffle(questions).slice(0, count);
+    },
 
     // =====================================
     // SAFE CORRECT DISTRIBUTION
