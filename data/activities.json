@@ -117,6 +117,19 @@
     "path": "content/grades/grade6/math/chapter1/divisibility/divisibleBy100"
   },
   {
+    "id": "factors12and15",
+    "title": "🔎 راز عددها؛ شکار مقسوم‌علیه‌ها",
+    "grade": "grade6",
+    "subject": "math",
+    "chapter": "chapter1",
+    "type": "quiz",
+    "engine": "QuizEngine",
+    "group": "divisibility",
+    "locked": false,
+    "requires": null,
+    "path": "content/grades/grade6/math/chapter1/divisibility/factors12and15"
+  },
+  {
     "id": "matchingManyToOne",
     "title": "🔎 کارآگاهان عدد",
     "grade": "grade6",
