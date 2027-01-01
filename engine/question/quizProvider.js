@@ -400,10 +400,10 @@ const QuizProvider = {
 
         if (
             mode ===
-            "divisors"
+            "multiples"
         ) {
 
-            return this.generateDivisorQuestions(
+            return this.generateMultipleQuestions(
 
                 activityData,
 
@@ -982,51 +982,63 @@ const QuizProvider = {
 
 
     // =====================================
-    // DYNAMIC DIVISOR DISCOVERY
+    // DYNAMIC MULTIPLES DISCOVERY
     // =====================================
 
-    generateDivisorQuestions: function (activityData, count) {
+    generateMultipleQuestions: function (activityData, count) {
         const questions = [];
         const usedTexts = new Set();
-        const pool = [12, 15, 18, 20, 24, 28, 30, 32, 36, 40, 42, 45, 48, 50, 54, 60, 72, 75, 84, 90, 96, 100];
-        const divisorsOf = (n) => { const a = []; for (let d = 1; d <= n; d++) if (n % d === 0) a.push(d); return a; };
+        const bases = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
         const add = (text, answer, options, explanation) => {
             if (usedTexts.has(text) || !options.includes(answer)) return;
             usedTexts.add(text);
-            questions.push({ type: 'quiz', mode: 'divisors', text, answer, options: this.shuffle(options), explanation });
+            questions.push({
+                type: 'quiz',
+                mode: 'multiples',
+                text: text,
+                answer: answer,
+                options: this.shuffle(options),
+                explanation: explanation
+            });
         };
-        const choices = (answer, values) => {
-            const others = this.shuffle([...new Set(values.map(String).filter(v => v !== String(answer)))]).slice(0, 3);
-            let k = 2; while (others.length < 3) { const v = String(k++); if (v !== String(answer) && !others.includes(v)) others.push(v); }
-            return this.shuffle([String(answer), ...others]);
+        const choose = (answer, pool) => {
+            const wrong = this.shuffle([...new Set(pool.map(String).filter(v => v !== String(answer)))]).slice(0, 3);
+            let candidate = 2;
+            while (wrong.length < 3) {
+                const value = String(candidate++);
+                if (value !== String(answer) && !wrong.includes(value)) wrong.push(value);
+            }
+            return this.shuffle([String(answer), ...wrong]);
         };
         let attempt = 0;
-        while (questions.length < count && attempt++ < count * 50) {
-            const n = pool[this.randomInteger(0, pool.length - 1)];
-            const ds = divisorsOf(n);
+        while (questions.length < count && attempt++ < count * 60) {
+            const base = bases[this.randomInteger(0, bases.length - 1)];
+            const multiplier = this.randomInteger(2, 12);
+            const multiple = base * multiplier;
             const kind = questions.length % 6;
             if (kind === 0) {
-                const d = ds[this.randomInteger(0, ds.length - 1)];
-                add('آیا ' + d + ' مقسوم‌علیه ' + n + ' است؟', 'بله', ['بله', 'خیر'], n + ' ÷ ' + d + ' = ' + (n / d) + '؛ پس تقسیم بدون باقی‌مانده است.');
+                const candidate = this.randomInteger(2, 12) * base;
+                add('آیا ' + candidate + ' مضرب ' + base + ' است؟', 'بله', ['بله', 'خیر'], candidate + ' = ' + base + ' × ' + (candidate / base) + '؛ پس مضرب ' + base + ' است.');
             } else if (kind === 1) {
-                const non = []; for (let d = 2; d < n; d++) if (n % d !== 0) non.push(d);
-                if (!non.length) continue;
-                const d = non[this.randomInteger(0, non.length - 1)];
-                add('آیا ' + d + ' مقسوم‌علیه ' + n + ' است؟', 'خیر', ['بله', 'خیر'], n + ' بر ' + d + ' بخش‌پذیر نیست و تقسیم باقی‌مانده دارد.');
+                let candidate = this.randomInteger(2, 12) * base + 1;
+                if (candidate % base === 0) candidate++;
+                add('آیا ' + candidate + ' مضرب ' + base + ' است؟', 'خیر', ['بله', 'خیر'], candidate + ' را نمی‌توان به صورت حاصل‌ضرب ' + base + ' در یک عدد طبیعی نوشت.');
             } else if (kind === 2) {
-                const d = ds[this.randomInteger(0, ds.length - 1)];
-                add('کدام عدد مقسوم‌علیه ' + n + ' است؟', String(d), choices(d, Array.from({length: 20}, (_, i) => i + 1)), d + ' مقسوم‌علیه ' + n + ' است، چون ' + n + ' ÷ ' + d + ' = ' + (n / d) + '.');
+                add('کدام عدد مضرب ' + base + ' است؟', String(multiple), choose(multiple, [base * 2, base * 3, base * 4, base * 5, base * 6, base * 7, base * 8, base * 9, base * 10, base * 11, base * 12, base * 2 + 1, base * 3 + 1]), multiple + ' = ' + base + ' × ' + multiplier + '؛ بنابراین مضرب ' + base + ' است.');
             } else if (kind === 3) {
-                add('عدد ' + n + ' چند مقسوم‌علیه مثبت دارد؟', String(ds.length), choices(ds.length, [2,3,4,5,6,7,8,9,10,12,14,15]), 'با شمردن عددهایی که ' + n + ' را بدون باقی‌مانده تقسیم می‌کنند، به ' + ds.length + ' مقسوم‌علیه می‌رسیم.');
+                const next = (this.randomInteger(3, 10) + 1) * base;
+                const previous = next - base;
+                add('در دنبالهٔ مضرب‌های ' + base + '، بعد از ' + previous + ' چه عددی می‌آید؟', String(next), choose(next, [next - 2, next - 1, next + 1, next + 2, next + base, next - base]), 'با افزودن ' + base + ' به ' + previous + '، عدد ' + next + ' به دست می‌آید.');
             } else if (kind === 4) {
-                const other = pool[this.randomInteger(0, pool.length - 1)];
-                const common = ds.filter(d => other % d === 0);
-                const d = common[this.randomInteger(0, common.length - 1)];
-                add('کدام عدد، مقسوم‌علیه مشترک ' + n + ' و ' + other + ' است؟', String(d), choices(d, [1,2,3,4,5,6,7,8,9,10,12,15]), d + ' هر دو عدد ' + n + ' و ' + other + ' را بدون باقی‌مانده تقسیم می‌کند.');
+                const other = bases[this.randomInteger(0, bases.length - 1)];
+                const lcm = base * other;
+                const common = lcm * this.randomInteger(1, 4);
+                add('کدام عدد مضرب مشترک ' + base + ' و ' + other + ' است؟', String(common), choose(common, [base * 2, other * 2, lcm + 1, common + base, common + other, common + 1]), common + ' بر هر دو عدد ' + base + ' و ' + other + ' بخش‌پذیر است؛ پس مضرب مشترک آن‌هاست.');
             } else {
-                const d = ds[this.randomInteger(0, ds.length - 1)];
-                const answer = n + ' مضرب ' + d + ' است.';
-                add('اگر ' + d + ' مقسوم‌علیه ' + n + ' باشد، کدام عبارت درست است؟', answer, [answer, d + ' مضرب ' + n + ' است.', n + ' بر ' + d + ' بخش‌پذیر نیست.', d + ' و ' + n + ' هیچ رابطه‌ای ندارند.'], 'چون ' + n + ' ÷ ' + d + ' عددی صحیح است، ' + n + ' مضرب ' + d + ' است.');
+                const n = this.randomInteger(2, 9);
+                const sequence = [base, base * 2, base * 3, base * 4];
+                const answer = String(base * (n + 1));
+                add('سه مضرب پیاپی ' + base + ' عبارت‌اند از ' + (base * n) + '، ' + (base * (n + 1)) + ' و ' + (base * (n + 2)) + '. کدام عبارت دربارهٔ آن‌ها درست است؟', 'هر سه مضرب ' + base + ' هستند.', ['هر سه مضرب ' + base + ' هستند.', 'فقط عدد اول مضرب ' + base + ' است.', 'هیچ‌کدام مضرب ' + base + ' نیستند.', 'فقط عدد دوم مضرب ' + (base + 1) + ' است.'], 'هر عددی که از ضرب ' + base + ' در یک عدد طبیعی به دست آید، مضرب ' + base + ' است.');
             }
         }
         return this.shuffle(questions).slice(0, count);
