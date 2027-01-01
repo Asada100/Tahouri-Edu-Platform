@@ -1033,7 +1033,9 @@ const QuizProvider = {
                 const other = bases[this.randomInteger(0, bases.length - 1)];
                 const lcm = base * other;
                 const common = lcm * this.randomInteger(1, 4);
-                add('کدام عدد مضرب مشترک ' + base + ' و ' + other + ' است؟', String(common), choose(common, [base * 2, other * 2, lcm + 1, common + base, common + other, common + 1]), common + ' بر هر دو عدد ' + base + ' و ' + other + ' بخش‌پذیر است؛ پس مضرب مشترک آن‌هاست.');
+                const wrong = [base * 2, other * 2, lcm + 1, common + 1, common + 2, base + other]
+                    .filter(value => value % base !== 0 || value % other !== 0);
+                add('کدام عدد مضرب مشترک ' + base + ' و ' + other + ' است؟', String(common), choose(common, wrong), common + ' بر هر دو عدد ' + base + ' و ' + other + ' بخش‌پذیر است؛ پس مضرب مشترک آن‌هاست.');
             } else {
                 const n = this.randomInteger(2, 9);
                 const sequence = [base, base * 2, base * 3, base * 4];
