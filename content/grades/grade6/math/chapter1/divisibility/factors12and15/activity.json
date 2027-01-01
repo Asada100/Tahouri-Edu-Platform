@@ -1,7 +1,7 @@
 {
   "id": "factors12and15",
   "title": "🔎 راز عددها؛ شکار مقسوم‌علیه‌ها",
-  "description": "کشف مقسوم‌علیه‌های ۱۲ و ۱۵ و تشخیص مقسوم‌علیه‌های مشترک",
+  "description": "با عددهای گوناگون مقسوم‌علیه‌ها، مقسوم‌علیه‌های مشترک و رابطهٔ مضرب و مقسوم‌علیه را کشف کن.",
   "grade": "grade6",
   "subject": "math",
   "chapter": "chapter1",
@@ -13,6 +13,6 @@
     "scorePerCorrect": 10,
     "allowRetry": true,
     "mode": "divisors",
-    "questionSource": "file"
+    "questionSource": "generated"
   }
 }
