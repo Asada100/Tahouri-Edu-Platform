@@ -1001,12 +1001,18 @@ const QuizProvider = {
                 explanation: explanation
             });
         };
-        const choose = (answer, pool) => {
-            const wrong = this.shuffle([...new Set(pool.map(String).filter(v => v !== String(answer)))]).slice(0, 3);
+        const choose = (answer, pool, isWrong = () => true) => {
+            const wrong = this.shuffle([
+                ...new Set(pool.map(Number)
+                    .filter(value => Number.isFinite(value) && String(value) !== String(answer) && isWrong(value))
+                    .map(String))
+            ]).slice(0, 3);
             let candidate = 2;
             while (wrong.length < 3) {
-                const value = String(candidate++);
-                if (value !== String(answer) && !wrong.includes(value)) wrong.push(value);
+                const value = candidate++;
+                if (String(value) !== String(answer) && !wrong.includes(String(value)) && isWrong(value)) {
+                    wrong.push(String(value));
+                }
             }
             return this.shuffle([String(answer), ...wrong]);
         };
@@ -1035,7 +1041,7 @@ const QuizProvider = {
                 const common = lcm * this.randomInteger(1, 4);
                 const wrong = [base * 2, other * 2, lcm + 1, common + 1, common + 2, base + other]
                     .filter(value => value % base !== 0 || value % other !== 0);
-                add('کدام عدد مضرب مشترک ' + base + ' و ' + other + ' است؟', String(common), choose(common, wrong), common + ' بر هر دو عدد ' + base + ' و ' + other + ' بخش‌پذیر است؛ پس مضرب مشترک آن‌هاست.');
+                add('کدام عدد مضرب مشترک ' + base + ' و ' + other + ' است؟', String(common), choose(common, wrong, value => value % base !== 0 || value % other !== 0), common + ' = ' + base + ' × ' + (common / base) + ' و ' + common + ' = ' + other + ' × ' + (common / other) + '؛ پس مضرب هر دو عدد است.');
             } else {
                 const n = this.randomInteger(2, 9);
                 const sequence = [base, base * 2, base * 3, base * 4];
