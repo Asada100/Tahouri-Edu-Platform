@@ -400,6 +400,22 @@ const QuizProvider = {
 
         if (
             mode ===
+            "divisors"
+        ) {
+
+            return this.generateDivisorQuestions(
+
+                activityData,
+
+                count
+
+            );
+
+        }
+
+
+        if (
+            mode ===
             "evenOddSum"
         ) {
 
@@ -964,6 +980,57 @@ const QuizProvider = {
 
     },
 
+
+    // =====================================
+    // DYNAMIC DIVISOR DISCOVERY
+    // =====================================
+
+    generateDivisorQuestions: function (activityData, count) {
+        const questions = [];
+        const usedTexts = new Set();
+        const pool = [12, 15, 18, 20, 24, 28, 30, 32, 36, 40, 42, 45, 48, 50, 54, 60, 72, 75, 84, 90, 96, 100];
+        const divisorsOf = (n) => { const a = []; for (let d = 1; d <= n; d++) if (n % d === 0) a.push(d); return a; };
+        const add = (text, answer, options, explanation) => {
+            if (usedTexts.has(text) || !options.includes(answer)) return;
+            usedTexts.add(text);
+            questions.push({ type: 'quiz', mode: 'divisors', text, answer, options: this.shuffle(options), explanation });
+        };
+        const choices = (answer, values) => {
+            const others = this.shuffle([...new Set(values.map(String).filter(v => v !== String(answer)))]).slice(0, 3);
+            let k = 2; while (others.length < 3) { const v = String(k++); if (v !== String(answer) && !others.includes(v)) others.push(v); }
+            return this.shuffle([String(answer), ...others]);
+        };
+        let attempt = 0;
+        while (questions.length < count && attempt++ < count * 50) {
+            const n = pool[this.randomInteger(0, pool.length - 1)];
+            const ds = divisorsOf(n);
+            const kind = questions.length % 6;
+            if (kind === 0) {
+                const d = ds[this.randomInteger(0, ds.length - 1)];
+                add('آیا ' + d + ' مقسوم‌علیه ' + n + ' است؟', 'بله', ['بله', 'خیر'], n + ' ÷ ' + d + ' = ' + (n / d) + '؛ پس تقسیم بدون باقی‌مانده است.');
+            } else if (kind === 1) {
+                const non = []; for (let d = 2; d < n; d++) if (n % d !== 0) non.push(d);
+                if (!non.length) continue;
+                const d = non[this.randomInteger(0, non.length - 1)];
+                add('آیا ' + d + ' مقسوم‌علیه ' + n + ' است؟', 'خیر', ['بله', 'خیر'], n + ' بر ' + d + ' بخش‌پذیر نیست و تقسیم باقی‌مانده دارد.');
+            } else if (kind === 2) {
+                const d = ds[this.randomInteger(0, ds.length - 1)];
+                add('کدام عدد مقسوم‌علیه ' + n + ' است؟', String(d), choices(d, Array.from({length: 20}, (_, i) => i + 1)), d + ' مقسوم‌علیه ' + n + ' است، چون ' + n + ' ÷ ' + d + ' = ' + (n / d) + '.');
+            } else if (kind === 3) {
+                add('عدد ' + n + ' چند مقسوم‌علیه مثبت دارد؟', String(ds.length), choices(ds.length, [2,3,4,5,6,7,8,9,10,12,14,15]), 'با شمردن عددهایی که ' + n + ' را بدون باقی‌مانده تقسیم می‌کنند، به ' + ds.length + ' مقسوم‌علیه می‌رسیم.');
+            } else if (kind === 4) {
+                const other = pool[this.randomInteger(0, pool.length - 1)];
+                const common = ds.filter(d => other % d === 0);
+                const d = common[this.randomInteger(0, common.length - 1)];
+                add('کدام عدد، مقسوم‌علیه مشترک ' + n + ' و ' + other + ' است؟', String(d), choices(d, [1,2,3,4,5,6,7,8,9,10,12,15]), d + ' هر دو عدد ' + n + ' و ' + other + ' را بدون باقی‌مانده تقسیم می‌کند.');
+            } else {
+                const d = ds[this.randomInteger(0, ds.length - 1)];
+                const answer = n + ' مضرب ' + d + ' است.';
+                add('اگر ' + d + ' مقسوم‌علیه ' + n + ' باشد، کدام عبارت درست است؟', answer, [answer, d + ' مضرب ' + n + ' است.', n + ' بر ' + d + ' بخش‌پذیر نیست.', d + ' و ' + n + ' هیچ رابطه‌ای ندارند.'], 'چون ' + n + ' ÷ ' + d + ' عددی صحیح است، ' + n + ' مضرب ' + d + ' است.');
+            }
+        }
+        return this.shuffle(questions).slice(0, count);
+    },
 
     // =====================================
     // SAFE CORRECT DISTRIBUTION
